@@ -1,0 +1,289 @@
+{% extends "base.html" %}
+{% block title %}Database Configuration{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<style>
+  .dbm-back{position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:1080;display:flex;align-items:center;justify-content:center;padding:16px}
+  .dbm{background:#fff;border-radius:10px;width:760px;max-width:100%;max-height:94vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.35);overflow:hidden}
+  .dbm-head{padding:12px 18px;border-bottom:1px solid #e5e7eb;font-weight:600}
+  .dbm-body{padding:16px 18px;overflow:auto;flex:1;min-height:0}
+  .dbm-foot{padding:12px 18px;border-top:1px solid #e5e7eb;display:flex;gap:8px;align-items:center;background:#f8fafc}
+  .dbm-cats{width:150px;flex:none;display:flex;flex-direction:column;gap:3px}
+  .dbm-cat{border:0;background:#e5e7eb;text-align:left;padding:6px 10px;font-size:.85rem;border-radius:3px}
+  .dbm-cat.on{background:#198754;color:#fff}
+  .dbm-grid{flex:1;display:grid;grid-template-columns:repeat(4,1fr);gap:10px;align-content:start;height:340px;overflow:auto;padding-right:4px}
+  .dbm-tile{border:2px solid transparent;border-radius:8px;padding:10px 4px;text-align:center;cursor:pointer;background:#fff;font-size:.78rem}
+  .dbm-tile:hover{background:#f1f5f9}
+  .dbm-tile.on{border-color:#198754;background:#ecfdf5}
+  .dbm-logo{width:54px;height:54px;border-radius:12px;margin:0 auto 6px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:.78rem;letter-spacing:.02em}
+  .dbm-logo.sm{width:30px;height:30px;border-radius:8px;font-size:.55rem;margin:0}
+  @media(max-width:640px){.dbm-grid{grid-template-columns:repeat(2,1fr)}.dbm-cats{display:none}}
+</style>
+<div class="pf">
+  <div class="pf-head mb-3 d-flex flex-wrap align-items-center gap-3">
+    <div class="me-auto">
+      <div class="pf-eyebrow">API &amp; Database</div>
+      <h4 class="fw-bold mb-0"><i class="bi bi-database-gear text-success"></i> Database Configuration</h4>
+      <small class="text-muted">Connect {{ project.name }} to its databases so tests can check data directly.</small>
+    </div>
+    <form method="get" class="d-flex align-items-center gap-2">
+      {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+      <label class="small fw-semibold mb-0">Project</label>
+      <select name="project" class="form-select form-select-sm" onchange="this.form.submit()">
+        {% for p in projects %}<option value="{{ p.pk }}" {% if p.pk == project.pk %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+      </select>
+    </form>
+    <a href="{{ back }}" class="btn btn-sm btn-light border"><i class="bi bi-arrow-left"></i> Back</a>
+  </div>
+
+  <div class="panel">
+    <div class="d-flex align-items-center mb-2">
+      <h6 class="mb-0">Connections <span class="text-muted fw-normal">({{ connections|length }})</span></h6>
+      <a href="{{ here }}&new=1" class="btn btn-pf btn-sm ms-auto"><i class="bi bi-plus-lg"></i> Add Database</a>
+    </div>
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr><th>Name</th><th>Type</th><th>Host / Database</th><th>Environment</th><th>Last test</th><th></th></tr></thead>
+      <tbody>
+      {% for c in connections %}
+        <tr>
+          <td class="fw-semibold">{{ c.name }}</td>
+          <td><span class="dbm-logo sm d-inline-flex align-middle me-1 db-logo" data-type="{{ c.db_type }}"></span>{{ c.type_label }}</td>
+          <td class="small">{{ c.target }}</td>
+          <td class="small">{{ c.environment.name|default:"All" }}</td>
+          <td class="small">{% if c.last_status == 'ok' %}<span class="text-success"><i class="bi bi-check-circle-fill"></i> Connected</span>
+            {% elif c.last_status == 'failed' %}<span class="text-danger" title="{{ c.last_message }}"><i class="bi bi-x-circle-fill"></i> Failed</span>
+            {% else %}<span class="text-muted">Not tested</span>{% endif %}
+            {% if c.last_tested_at %}<div class="text-muted">{{ c.last_tested_at|date:"M d, H:i" }}</div>{% endif %}</td>
+          <td class="text-end text-nowrap">
+            <a href="{{ here }}&edit={{ c.pk }}" class="btn btn-sm btn-link" title="Edit"><i class="bi bi-pencil"></i></a>
+            <form method="post" action="{% url 'db_delete' c.pk %}" class="d-inline" onsubmit="return confirm('Delete connection {{ c.name|escapejs }}?')">{% csrf_token %}
+              <button class="btn btn-sm btn-link text-danger" title="Delete"><i class="bi bi-trash"></i></button></form>
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="6" class="text-center text-muted py-4">No database connections yet. Press <b>Add Database</b>.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% if show_form %}
+<div class="dbm-back" id="dbModal">
+  <form method="post" class="dbm" id="dbForm" autocomplete="off">{% csrf_token %}
+    <input type="hidden" name="project" value="{{ project.pk }}">
+    <input type="hidden" name="next" value="{{ next }}">
+    <input type="hidden" name="id" value="{{ edit.pk|default:'' }}">
+    <input type="hidden" name="db_type" id="dbType" value="{{ start_type }}">
+
+    <div class="dbm-head"><i class="bi bi-database-add text-success"></i> Connect to a database</div>
+
+    <!-- Step 1: pick the database -->
+    <div class="dbm-body" id="step1">
+      <div class="fw-semibold">Select your database</div>
+      <div class="small text-muted mb-2">Create new database connection. Find your database driver in the list below.</div>
+      <div class="d-flex align-items-center gap-3 mb-2 justify-content-end flex-wrap">
+        <input type="search" id="dbSearch" class="form-control form-control-sm" style="max-width:300px" placeholder="Search database...">
+        <span class="small text-muted">Sort by:
+          <label class="ms-1"><input type="radio" name="sortby" value="title"> Title</label>
+          <label class="ms-1"><input type="radio" name="sortby" value="score" checked> Score</label></span>
+      </div>
+      <div class="d-flex gap-3">
+        <div class="dbm-cats" id="dbCats">
+          {% for c in categories %}<button type="button" class="dbm-cat {% if c == 'All' %}on{% endif %}" data-cat="{{ c }}">{{ c }}</button>{% endfor %}
+        </div>
+        <div class="dbm-grid" id="dbGrid"></div>
+      </div>
+    </div>
+
+    <!-- Step 2: connection details -->
+    <div class="dbm-body" id="step2" style="display:none">
+      <div class="d-flex align-items-center gap-2 mb-3">
+        <span class="dbm-logo sm" id="pickedLogo"></span>
+        <div><div class="fw-semibold" id="pickedName"></div><div class="small text-muted">Connection settings</div></div>
+      </div>
+      <div class="row g-2">
+        <div class="col-md-6"><label class="form-label small fw-semibold">Connection name *</label>
+          <input name="name" class="form-control form-control-sm" value="{{ edit.name }}" placeholder="QA database" required></div>
+        <div class="col-md-6"><label class="form-label small fw-semibold">Environment</label>
+          <select name="environment" class="form-select form-select-sm">
+            <option value="">All environments</option>
+            {% for e in environments %}<option value="{{ e.pk }}" {% if edit.environment_id == e.pk or not edit and preset_env == e.pk %}selected{% endif %}>{{ e.name }}</option>{% endfor %}
+          </select></div>
+      </div>
+      <ul class="nav nav-tabs mt-3" id="connTabs" style="display:none"></ul>
+      <div class="row g-2 mt-1" id="netFields"></div>
+      <div class="fw-semibold small mt-3" id="authTitle">Authentication</div>
+      <div class="row g-2 mt-0" id="authFields"></div>
+      <div id="testResult" class="small mt-3" style="min-height:1.3em"></div>
+      <div class="small text-muted mt-1"><i class="bi bi-info-circle"></i> The password is stored in BaigNova's database as plain text for now (encryption is planned). Use a read-only database user.</div>
+    </div>
+
+    <div class="dbm-foot">
+      <button type="button" class="btn btn-outline-secondary btn-sm" id="testBtn" disabled><i class="bi bi-plug"></i> Test Connection ...</button>
+      <span class="ms-auto d-flex gap-2">
+        <button type="button" class="btn btn-light border btn-sm" id="backBtn" disabled>&lt; Back</button>
+        <button type="button" class="btn btn-pf btn-sm" id="nextBtn" disabled>Next &gt;</button>
+        <button type="submit" class="btn btn-pf btn-sm" id="finishBtn" disabled>Finish</button>
+        <a href="{{ back }}" class="btn btn-light border btn-sm">Cancel</a>
+      </span>
+    </div>
+  </form>
+</div>
+{% endif %}
+
+<script>
+const DB_TYPES = {{ db_types_json|safe }};
+function dbLogo(el, key) {
+  const t = DB_TYPES[key]; if (!t) return;
+  el.style.background = t.color; el.textContent = t.abbr;
+}
+document.querySelectorAll('.db-logo').forEach(el => dbLogo(el, el.dataset.type));
+{% if show_form %}
+(function () {
+  const form = document.getElementById('dbForm');
+  const typeInput = document.getElementById('dbType');
+  const grid = document.getElementById('dbGrid');
+  const q = id => document.getElementById(id);
+  let cat = 'All', sortBy = 'score', picked = typeInput.value;
+  const editing = {{ edit.pk|default:'null' }} !== null;
+  const SPECS = {{ specs_json|safe }};
+  const EDIT = {{ edit_json|safe }};
+  const editType = picked;
+  let vals = {}, tab = '';
+  if (editing) { vals = Object.assign({host: EDIT.host, port: EDIT.port, database: EDIT.database, username: EDIT.username}, EDIT.opts); tab = vals.opt_conn_type || ''; }
+
+  function fieldEl(f) {
+    const col = document.createElement('div'); col.className = 'col-md-' + f.col;
+    const v = vals[f.name] !== undefined && vals[f.name] !== null ? vals[f.name] : (f.default !== undefined ? f.default : '');
+    if (f.kind === 'checkbox') {
+      col.innerHTML = '<label class="form-check small mb-0"><input type="checkbox" class="form-check-input"> <span></span></label>';
+      const inp = col.querySelector('input'); inp.name = f.name; inp.checked = !!v;
+      col.querySelector('span').textContent = f.label;
+      inp.onchange = () => { vals[f.name] = inp.checked; };
+      return col;
+    }
+    const lab = document.createElement('label'); lab.className = 'form-label small fw-semibold';
+    lab.textContent = f.label + (f.required ? ' *' : ''); col.appendChild(lab);
+    let inp;
+    if (f.kind === 'select') {
+      inp = document.createElement('select'); inp.className = 'form-select form-select-sm';
+      f.options.forEach(o => { const op = document.createElement('option'); op.value = o[0]; op.textContent = o[1]; inp.appendChild(op); });
+      inp.value = v || f.options[0][0];
+      vals[f.name] = inp.value;
+    } else {
+      inp = document.createElement('input'); inp.className = 'form-control form-control-sm';
+      inp.type = f.kind === 'password' ? 'password' : (f.kind === 'number' ? 'number' : 'text');
+      if (f.kind === 'number') { inp.min = 1; inp.max = 65535; }
+      inp.value = v; inp.autocomplete = f.kind === 'password' ? 'new-password' : 'off';
+      if (f.placeholder) inp.placeholder = f.placeholder;
+      if (f.kind === 'password' && editing && EDIT.has_password && picked === editType) inp.placeholder = 'Saved. Leave empty to keep it.';
+      inp.required = !!f.required;
+    }
+    inp.name = f.name;
+    inp.addEventListener(f.kind === 'select' ? 'change' : 'input', () => { vals[f.name] = inp.value; });
+    if (f.prefix_select) {
+      const g = document.createElement('div'); g.className = 'input-group input-group-sm';
+      const sel = document.createElement('select'); sel.className = 'form-select flex-grow-0'; sel.style.width = '150px';
+      sel.name = f.prefix_select.name;
+      f.prefix_select.options.forEach(o => { const op = document.createElement('option'); op.value = o[0]; op.textContent = o[1]; sel.appendChild(op); });
+      sel.value = vals[sel.name] || f.prefix_select.options[0][0]; vals[sel.name] = sel.value;
+      sel.onchange = () => { vals[sel.name] = sel.value; };
+      g.appendChild(sel); g.appendChild(inp); col.appendChild(g);
+    } else col.appendChild(inp);
+    if (f.help) { const h = document.createElement('div'); h.className = 'form-text'; h.textContent = f.help; col.appendChild(h); }
+    return col;
+  }
+  function renderFields() {
+    const spec = SPECS[picked];
+    if (!spec.tabs.some(t => t.key === tab)) tab = spec.tabs[0].key;
+    const nav = q('connTabs'); nav.innerHTML = '';
+    nav.style.display = spec.tabs.length > 1 ? '' : 'none';
+    spec.tabs.forEach(t => {
+      const li = document.createElement('li'); li.className = 'nav-item';
+      const b = document.createElement('button'); b.type = 'button';
+      b.className = 'nav-link py-1 px-3 small' + (t.key === tab ? ' active' : ''); b.textContent = t.label;
+      b.onclick = () => { tab = t.key; vals.opt_conn_type = t.key; renderFields(); };
+      li.appendChild(b); nav.appendChild(li);
+    });
+    const net = q('netFields'); net.innerHTML = '';
+    spec.tabs.find(t => t.key === tab).fields.forEach(f => net.appendChild(fieldEl(f)));
+    if (spec.tabs.length > 1) { const h = document.createElement('input'); h.type = 'hidden'; h.name = 'opt_conn_type'; h.value = tab; net.appendChild(h); }
+    const auth = q('authFields'); auth.innerHTML = '';
+    q('authTitle').style.display = spec.auth.length ? '' : 'none';
+    spec.auth.forEach(f => auth.appendChild(fieldEl(f)));
+  }
+
+  function render() {
+    const term = q('dbSearch').value.trim().toLowerCase();
+    let keys = Object.keys(DB_TYPES).filter(k => (cat === 'All' || DB_TYPES[k].cats.includes(cat))
+      && (!term || DB_TYPES[k].label.toLowerCase().includes(term)));
+    if (sortBy === 'title') keys.sort((a, b) => DB_TYPES[a].label.localeCompare(DB_TYPES[b].label));
+    else keys.sort((a, b) => (DB_TYPES[b].native - DB_TYPES[a].native) || (DB_TYPES[b].cats.includes('Popular') - DB_TYPES[a].cats.includes('Popular')));
+    grid.innerHTML = '';
+    keys.forEach(k => {
+      const d = document.createElement('div');
+      d.className = 'dbm-tile' + (k === picked ? ' on' : '');
+      d.innerHTML = '<div class="dbm-logo"></div><div></div>';
+      dbLogo(d.firstChild, k); d.lastChild.textContent = DB_TYPES[k].label;
+      d.onclick = () => { picked = k; render(); setStep(1); };
+      d.ondblclick = () => { picked = k; goStep2(); };
+      grid.appendChild(d);
+    });
+    if (!keys.length) grid.innerHTML = '<div class="text-muted small p-3">No database matches.</div>';
+  }
+  function setStep(n) {
+    q('step1').style.display = n === 1 ? '' : 'none';
+    q('step2').style.display = n === 2 ? '' : 'none';
+    q('nextBtn').style.display = n === 1 ? '' : 'none';
+    q('nextBtn').disabled = !picked;
+    q('finishBtn').style.display = n === 2 ? '' : 'none';
+    q('finishBtn').disabled = n !== 2;
+    q('backBtn').disabled = n === 1;
+    q('testBtn').disabled = n !== 2;
+    q('testBtn').className = 'btn btn-sm ' + (n === 2 ? 'btn-outline-pf' : 'btn-outline-secondary');
+  }
+  function goStep2() {
+    if (!picked) return;
+    typeInput.value = picked;
+    const t = DB_TYPES[picked];
+    q('pickedName').textContent = t.label; dbLogo(q('pickedLogo'), picked);
+    if (!(editing && picked === editType)) { if (typeInput.dataset.last !== picked) { vals = {}; tab = ''; } }
+    typeInput.dataset.last = picked;
+    if (!t.file && !vals.port) vals.port = t.port;
+    renderFields();
+    q('testResult').textContent = '';
+    setStep(2);
+  }
+  q('nextBtn').onclick = goStep2;
+  q('backBtn').onclick = () => { render(); setStep(1); };
+  q('dbSearch').addEventListener('input', render);
+  q('dbSearch').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); if (picked) goStep2(); } });
+  document.querySelectorAll('[name=sortby]').forEach(r => r.addEventListener('change', () => { sortBy = r.value; render(); }));
+  document.querySelectorAll('.dbm-cat').forEach(b => b.onclick = () => {
+    cat = b.dataset.cat; document.querySelectorAll('.dbm-cat').forEach(x => x.classList.toggle('on', x === b)); render();
+  });
+  form.addEventListener('submit', e => { if (!typeInput.value) e.preventDefault(); });
+
+  q('testBtn').addEventListener('click', async function () {
+    const out = q('testResult');
+    this.disabled = true;
+    out.className = 'small mt-3 text-muted'; out.textContent = 'Testing connection...';
+    try {
+      const r = await fetch('{% url "db_test" %}', {method: 'POST', body: new FormData(form)});
+      const d = await r.json();
+      out.className = 'small mt-3 ' + (d.ok ? 'text-success' : 'text-danger');
+      out.innerHTML = '<i class="bi bi-' + (d.ok ? 'check-circle-fill' : 'x-circle-fill') + '"></i> ';
+      out.appendChild(document.createTextNode(d.message));
+    } catch (e) {
+      out.className = 'small mt-3 text-danger'; out.textContent = 'Test failed: ' + e;
+    }
+    this.disabled = false;
+  });
+
+  render();
+  if (editing && picked) goStep2(); else { picked = ''; typeInput.value = ''; setStep(1); }
+})();
+{% endif %}
+</script>
+{% endblock %}

@@ -1,3 +1,5 @@
+import datetime
+
 from django.contrib.auth.models import User
 from django.db import models
 
@@ -52,6 +54,8 @@ class DbConnection(models.Model):
     options = models.JSONField(default=dict, blank=True)       # type-specific settings (opt_* of dbtesting/specs.py)
     username = models.CharField(max_length=255, blank=True)
     password = models.CharField(max_length=255, blank=True)    # plain text for now, like Mail Settings
+    schema_cache = models.JSONField(default=dict, blank=True)   # {'tables': [{schema, name, columns: [[name, type]]}]}
+    schema_loaded_at = models.DateTimeField(null=True, blank=True)
     last_status = models.CharField(max_length=10, blank=True)  # '', 'ok', 'failed'
     last_message = models.CharField(max_length=500, blank=True)
     last_tested_at = models.DateTimeField(null=True, blank=True)
@@ -64,6 +68,10 @@ class DbConnection(models.Model):
 
     def __str__(self):
         return f'{self.name} ({self.type_label})'
+
+    @property
+    def read_only(self):
+        return (self.options or {}).get('opt_access') == 'read_only'
 
     @property
     def target(self):
@@ -79,3 +87,127 @@ class DbConnection(models.Model):
     @property
     def type_label(self):
         return DB_TYPES.get(self.db_type, {}).get('label', self.db_type)
+
+
+class DbStep(models.Model):
+    """One database step: a read-only SELECT, the values it saves into project variables and the checks on its answer.
+    `connection` empty means "All databases": the Studio finds which database each SCHEMA.TABLE lives in."""
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name='db_steps')
+    connection = models.ForeignKey(DbConnection, on_delete=models.SET_NULL, null=True, blank=True, related_name='steps')
+    name = models.CharField(max_length=200, default='Database step')
+    sql = models.TextField(blank=True)
+    position = models.PositiveIntegerField(default=0)
+    # [{name, column, row (default 1), keep}]: keep = write the value into the project Variables when the step runs
+    variables = models.JSONField(default=list, blank=True)
+    # [{column, row (default 1), op, expected}]
+    checks = models.JSONField(default=list, blank=True)
+    test_values = models.JSONField(default=dict, blank=True)     # values tried in "Run query" for {{variables}}
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['position', 'id']
+
+    def __str__(self):
+        return self.name
+
+
+class DqRule(models.Model):
+    """A saved Data Quality query. Its SQL finds bad data (e.g. SELECT ... WHERE amount < 0); `expect` says what a
+    healthy answer looks like. It runs on a schedule and every run is kept in DqRun."""
+    EXPECT = [('no_rows', 'Returns no rows (every row found is a violation)'),
+              ('has_rows', 'Returns at least one row (no data = violation)'),
+              ('zero', 'First value is 0 (a violation count)')]
+    SEVERITY = [('low', 'Low'), ('medium', 'Medium'), ('high', 'High'), ('critical', 'Critical')]
+    SCHEDULE = [('manual', 'Manual only'), ('hourly', 'Every hour'), ('daily', 'Every day')]
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name='dq_rules')
+    connection = models.ForeignKey(DbConnection, on_delete=models.CASCADE, related_name='dq_rules')
+    name = models.CharField(max_length=200)
+    description = models.TextField(blank=True)
+    sql = models.TextField()
+    expect = models.CharField(max_length=10, choices=EXPECT, default='no_rows')
+    severity = models.CharField(max_length=10, choices=SEVERITY, default='medium')
+    schedule = models.CharField(max_length=10, choices=SCHEDULE, default='daily')
+    run_at = models.TimeField(default=datetime.time(6, 0))
+    enabled = models.BooleanField(default=True)
+    notify_emails = models.TextField(blank=True)
+    source_key = models.CharField(max_length=200, blank=True)     # set when created from a Brain suggestion
+    last_status = models.CharField(max_length=10, blank=True)     # pass / fail / error
+    last_run_at = models.DateTimeField(null=True, blank=True)
+    next_run_at = models.DateTimeField(null=True, blank=True)
+    last_violations = models.PositiveIntegerField(default=0)
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['name']
+        unique_together = ('project', 'name')
+
+    def __str__(self):
+        return self.name
+
+
+class DqRun(models.Model):
+    rule = models.ForeignKey(DqRule, on_delete=models.CASCADE, related_name='runs')
+    status = models.CharField(max_length=10)                      # pass / fail / error
+    violations = models.PositiveIntegerField(default=0)
+    columns = models.JSONField(default=list, blank=True)
+    sample = models.JSONField(default=list, blank=True)           # first rows of the answer
+    truncated = models.BooleanField(default=False)
+    error = models.CharField(max_length=500, blank=True)
+    ms = models.PositiveIntegerField(default=0)
+    trigger = models.CharField(max_length=10, default='manual')   # manual / schedule
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+
+
+class DbTableKnowledge(models.Model):
+    """What the Brain has learned about one table from the queries people ran (see brain.py)."""
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name='db_knowledge')
+    connection = models.ForeignKey(DbConnection, on_delete=models.CASCADE, related_name='knowledge')
+    schema_name = models.CharField(max_length=200, blank=True)
+    table_name = models.CharField(max_length=200)
+    query_count = models.PositiveIntegerField(default=0)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+    columns = models.JSONField(default=dict, blank=True)   # {COL: {n, nulls, min, max, numeric, distinct[], dup}}
+
+    class Meta:
+        unique_together = ('connection', 'schema_name', 'table_name')
+        ordering = ['-query_count']
+
+
+class QmSession(models.Model):
+    """One Query Manager session: a browser used on the application while the database is watched."""
+    STATUS = [('starting', 'Starting'), ('running', 'Running'), ('stopped', 'Stopped'), ('error', 'Error')]
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name='qm_sessions')
+    connection = models.ForeignKey(DbConnection, on_delete=models.CASCADE, null=True, blank=True,
+                                   related_name='qm_sessions')      # empty = All databases of the project
+    name = models.CharField(max_length=200, blank=True)
+    app_url = models.CharField(max_length=500)
+    watch_user = models.CharField(max_length=200, blank=True)     # application DB user/schema to watch (optional)
+    slow_ms = models.PositiveIntegerField(default=1000)
+    status = models.CharField(max_length=10, choices=STATUS, default='starting')
+    error = models.CharField(max_length=500, blank=True)
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
+    started_at = models.DateTimeField(auto_now_add=True)
+    ended_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-started_at', '-id']
+
+
+class QmEvent(models.Model):
+    """Something that happened during a session: a UI action, an API request or a database statement."""
+    session = models.ForeignKey(QmSession, on_delete=models.CASCADE, related_name='events')
+    kind = models.CharField(max_length=10)                        # ui / api / sql / info
+    at = models.DateTimeField()
+    data = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        ordering = ['id']
+        indexes = [models.Index(fields=['session', 'id'])]

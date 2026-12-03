@@ -1,2 +1,12 @@
 django>=5.2
 pyyaml>=6.0
+sqlparse>=0.5
+# database drivers for Database Testing
+PyMySQL>=1.1
+psycopg[binary]>=3.2
+oracledb>=2.0
+pymssql>=2.3
+# Query Manager (drives the Chrome/Edge already installed; no browser download)
+playwright>=1.45
+# SQL parsing for Query Manager (operation and tables of each captured statement)
+sqlglot>=25.0

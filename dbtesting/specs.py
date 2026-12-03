@@ -12,6 +12,7 @@ PORT = lambda: F('port', 'Port', 'number', col=3)
 USER = lambda: F('username', 'Username', col=6)
 PASS = lambda: F('password', 'Password', 'password', col=6)
 SAVE_PW = lambda: F('opt_save_password', 'Save password', 'checkbox', default=True)
+ACCESS = lambda: F('opt_access', 'Access', 'select', col=6, options=[['read_write', 'Read & Write'], ['read_only', 'Read only']])
 
 _SSL_MODES = [['prefer', 'prefer'], ['disable', 'disable'], ['require', 'require']]
 
@@ -19,7 +20,7 @@ _SSL_MODES = [['prefer', 'prefer'], ['disable', 'disable'], ['require', 'require
 def _basic(db_label, extra_auth=(), extra_net=(), database_required=False):
     return {'tabs': [{'key': 'basic', 'label': 'Basic', 'fields': [
         HOST(), PORT(), F('database', db_label, required=database_required), *extra_net]}],
-        'auth': [USER(), PASS(), *extra_auth, SAVE_PW()]}
+        'auth': [USER(), PASS(), *extra_auth, ACCESS(), SAVE_PW()]}
 
 
 SPECS = {
@@ -40,7 +41,7 @@ SPECS = {
         'auth': [USER(), PASS(),
                  F('opt_role', 'Role', 'select', col=6, options=[['normal', 'Normal'], ['sysdba', 'SYSDBA'],
                                                                  ['sysoper', 'SYSOPER']]),
-                 SAVE_PW()],
+                 ACCESS(), SAVE_PW()],
     },
     'mysql': _basic('Database', extra_net=[F('opt_ssl', 'Use SSL', 'checkbox')]),
     'mariadb': _basic('Database', extra_net=[F('opt_ssl', 'Use SSL', 'checkbox')]),
@@ -49,9 +50,9 @@ SPECS = {
     'sqlserver': _basic('Database', extra_net=[
         F('opt_instance', 'Instance name (optional)', col=6, placeholder='SQLEXPRESS (leave the port empty)')]),
     'sqlite': {'tabs': [{'key': 'basic', 'label': 'Basic', 'fields': [
-        F('database', 'Database file path', required=True, placeholder='D:\\data\\app.db')]}], 'auth': []},
+        F('database', 'Database file path', required=True, placeholder='D:\\data\\app.db')]}], 'auth': [ACCESS()]},
     'h2': {'tabs': [{'key': 'basic', 'label': 'Basic', 'fields': [
-        F('database', 'Database file path', required=True)]}], 'auth': [USER(), PASS(), SAVE_PW()]},
+        F('database', 'Database file path', required=True)]}], 'auth': [USER(), PASS(), ACCESS(), SAVE_PW()]},
 }
 
 DEFAULT_SPEC = None   # filled lazily per type from DB_TYPES (host/port/database/user/password)

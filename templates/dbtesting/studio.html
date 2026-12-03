@@ -1,0 +1,511 @@
+{% extends "base.html" %}
+{% block title %}Database Testing{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<style>
+  .st-wrap{display:grid;grid-template-columns:270px 1fr;gap:14px;align-items:start}
+  @media(max-width:900px){.st-wrap{grid-template-columns:1fr}}
+  .st-card{border:1px solid #e2e8f0;border-radius:8px;background:#fff;padding:8px 10px;margin-bottom:8px;display:flex;align-items:center;gap:8px;cursor:pointer}
+  .st-card.on{border-color:#198754;background:#ecfdf5}
+  .st-card.drag-over{border-top:3px solid #198754}
+  .st-grip{cursor:grab;color:#94a3b8;user-select:none}
+  .st-name{flex:1;min-width:0;font-weight:600;font-size:.88rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .st-name input{width:100%;font-size:.88rem}
+  .st-sub{font-size:.72rem;color:#64748b;font-weight:400}
+  .ed-box{position:relative;border:1px solid #cbd5e1;border-radius:6px;background:#fff}
+  .ed-box pre,.ed-box textarea{margin:0;padding:10px 12px;font:13px/1.5 Consolas,Menlo,monospace;white-space:pre-wrap;word-wrap:break-word;min-height:150px;border:0;width:100%;box-sizing:border-box;letter-spacing:0}
+  .ed-box pre{position:absolute;inset:0;overflow:hidden;color:#1e293b;pointer-events:none}
+  .ed-box textarea{position:relative;background:transparent;color:transparent;caret-color:#0f172a;resize:vertical;outline:none;display:block}
+  .ed-box textarea::selection{background:rgba(25,135,84,.25);color:transparent}
+  .t-kw{color:#2563eb;font-weight:600}.t-str{color:#c2410c}.t-com{color:#94a3b8}
+  .t-var{background:#dcfce7;color:#166534;border-radius:3px}.t-var.bad{background:#fee2e2;color:#991b1b}
+  .ac{position:absolute;z-index:30;background:#fff;border:1px solid #cbd5e1;border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,.15);min-width:240px;max-height:230px;overflow:auto;font-size:.82rem}
+  .ac div{padding:4px 10px;cursor:pointer;display:flex;gap:8px;justify-content:space-between}
+  .ac div.on,.ac div:hover{background:#ecfdf5}.ac small{color:#94a3b8}
+  .tip{position:fixed;z-index:60;background:#0f172a;color:#fff;padding:5px 9px;border-radius:5px;font-size:.78rem;max-width:380px;word-break:break-all;pointer-events:none}
+  .grid-wrap{max-height:340px;overflow:auto;border:1px solid #e2e8f0;border-radius:6px}
+  .grid-wrap table{font-size:.8rem;margin:0}
+  .grid-wrap th{position:sticky;top:0;background:#f1f5f9;white-space:nowrap}
+  .grid-wrap td{white-space:nowrap;max-width:320px;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+  .grid-wrap td:hover{background:#ecfdf5}
+  .rn{color:#94a3b8;background:#f8fafc;text-align:right}
+  .pop{position:fixed;z-index:70;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.2);padding:10px;width:270px;font-size:.82rem}
+  .ent{display:grid;grid-template-columns:1.2fr 1.2fr 60px auto auto;gap:6px;align-items:center;margin-bottom:6px}
+  .ent.chk{grid-template-columns:1.1fr 56px 1.2fr 1.2fr auto}
+  .ok-b{color:#16a34a}.bad-b{color:#dc2626}
+</style>
+<div class="pf">
+  <div class="pf-head mb-3 d-flex flex-wrap align-items-center gap-3">
+    <div class="me-auto">
+      <div class="pf-eyebrow">Quality Engineering</div>
+      <h4 class="fw-bold mb-0"><i class="bi bi-database-check text-success"></i> Database Testing</h4>
+      <small class="text-muted">Run SQL, browse database objects, save values into variables and check the answer.</small>
+    </div>
+    {% if project %}
+    <form method="get" class="d-flex align-items-center gap-2">
+      <label class="small fw-semibold mb-0">Project</label>
+      <select name="project" class="form-select form-select-sm" onchange="this.form.submit()">
+        {% for p in projects %}<option value="{{ p.pk }}" {% if p.pk == project.pk %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+      </select>
+    </form>
+    <a href="{% url 'db_config' %}?project={{ project.pk }}&next={{ request.get_full_path|urlencode }}" class="btn btn-sm btn-light border"><i class="bi bi-database-gear"></i> Databases</a>
+    {% endif %}
+  </div>
+
+  {% if not project %}
+    <div class="panel text-center text-muted py-5">Create a project first.</div>
+  {% else %}
+  {% include "dbtesting/_nav.html" with tab="studio" %}
+  <div class="st-wrap">
+    <div>
+      <div class="d-flex align-items-center mb-2"><h6 class="mb-0">Steps</h6>
+        <button class="btn btn-sm btn-pf ms-auto" id="newStep"><i class="bi bi-plus-lg"></i> New step</button></div>
+      <div id="stepList"></div>
+      <div class="small text-muted" id="stepHint"></div>
+      <div id="explorer"></div>
+    </div>
+    <div id="editor"></div>
+  </div>
+  {% endif %}
+</div>
+
+{% if project %}
+<script>
+window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url "db_studio_data" %}?project={{ project.pk }}',
+              run: '{% url "db_studio_run" %}', saveStep: '{% url "db_step_save" %}', reorder: '{% url "db_step_reorder" %}'};
+</script>
+{% verbatim %}
+<script>
+(function () {
+  const PROJECT = DBS.project;
+  const CSRF = DBS.csrf;
+  const URLS = {data: DBS.data, run: DBS.run, saveStep: DBS.saveStep, reorder: DBS.reorder,
+                del: id => '/database-testing/studio/steps/' + id + '/delete/',
+                schema: (id, refresh) => '/database-testing/studio/schema/' + id + '/' + (refresh ? '?refresh=1' : '')};
+  const KEYWORDS = ['select','from','where','and','or','not','in','like','between','is','null','join','left','right','inner','outer','full','on','group by','order by','having','limit','fetch first','rows only','distinct','count','sum','min','max','avg','case','when','then','else','end','as','union','union all','exists','asc','desc','with','offset','coalesce','nvl','trim','upper','lower','substr','to_char','to_date','cast'];
+  let S = {connections: [], steps: [], variables: {}, ops: []};
+  let cur = null;                 // the step being edited
+  let tables = [];                // [{schema, name, columns, db}] of the selected database(s)
+  let lastRun = null;
+
+  const $ = s => document.querySelector(s);
+  function h(tag, attrs, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+      else if (v === true) e.setAttribute(k, ''); else if (v !== false && v != null) e.setAttribute(k, v);
+    }
+    kids.flat().forEach(c => { if (c != null) e.append(c.nodeType ? c : document.createTextNode(c)); });
+    return e;
+  }
+  async function api(url, body) {
+    const r = await fetch(url, body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': CSRF}, body: JSON.stringify(body)});
+    return r.json();
+  }
+  function toast(msg, bad) {
+    const t = h('div', {class: 'tip', style: 'right:20px;bottom:20px;background:' + (bad ? '#991b1b' : '#166534')}, msg);
+    document.body.append(t); setTimeout(() => t.remove(), 2600);
+  }
+
+  // ---------- steps list (rename, drag) ----------
+  function renderSteps() {
+    const list = $('#stepList'); list.innerHTML = '';
+    $('#stepHint').textContent = S.steps.length ? 'Drag the grip to reorder. Double-click a name to rename.' : 'No steps yet. Press New step.';
+    let dragId = null;
+    S.steps.forEach(s => {
+      const nameEl = h('div', {class: 'st-name', title: 'Double-click to rename'}, s.name,
+        h('div', {class: 'st-sub'}, dbLabel(s)));
+      nameEl.addEventListener('dblclick', e => { e.stopPropagation(); rename(s, nameEl); });
+      const grip = h('span', {class: 'st-grip bi bi-grip-vertical', title: 'Drag to reorder'});
+      const card = h('div', {class: 'st-card' + (cur && cur.id === s.id ? ' on' : ''), draggable: false, onclick: () => select(s.id)}, grip, nameEl,
+        h('button', {class: 'btn btn-sm btn-link text-danger p-0', title: 'Delete step', onclick: async e => {
+          e.stopPropagation(); if (!confirm('Delete step "' + s.name + '"?')) return;
+          await api(URLS.del(s.id), {}); S.steps = S.steps.filter(x => x.id !== s.id);
+          if (cur && cur.id === s.id) cur = S.steps[0] || null; renderSteps(); renderEditor();
+        }}, h('i', {class: 'bi bi-trash'})));
+      grip.addEventListener('mousedown', () => { card.draggable = true; });
+      card.addEventListener('dragstart', () => { dragId = s.id; });
+      card.addEventListener('dragend', () => { card.draggable = false; dragId = null; });
+      card.addEventListener('dragover', e => { if (dragId !== null) { e.preventDefault(); card.classList.add('drag-over'); } });
+      card.addEventListener('dragleave', () => card.classList.remove('drag-over'));
+      card.addEventListener('drop', async e => {
+        e.preventDefault(); card.classList.remove('drag-over');
+        if (dragId === null || dragId === s.id) return;
+        const from = S.steps.findIndex(x => x.id === dragId), item = S.steps.splice(from, 1)[0];
+        S.steps.splice(S.steps.findIndex(x => x.id === s.id), 0, item);
+        renderSteps(); await api(URLS.reorder, {ids: S.steps.map(x => x.id)});
+      });
+      list.append(card);
+    });
+  }
+  function dbLabel(s) {
+    if (s.connection === 'all') return 'All databases';
+    const c = S.connections.find(c => c.id === s.connection); return c ? c.name : 'Database missing';
+  }
+  function rename(s, el) {
+    const inp = h('input', {class: 'form-control form-control-sm', value: s.name});
+    el.replaceChildren(inp); inp.focus(); inp.select();
+    const done = async ok => {
+      const v = inp.value.trim();
+      if (ok && v && v !== s.name) { s.name = v; await persist(s, true); }
+      renderSteps();
+    };
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); });
+    inp.addEventListener('blur', () => done(true));
+    inp.addEventListener('click', e => e.stopPropagation());
+  }
+  async function persist(step, quiet) {
+    const r = await api(URLS.saveStep, Object.assign({project: PROJECT}, step));
+    if (!r.ok) { toast(r.error || 'Could not save.', true); return false; }
+    if (!quiet) toast('Saved.');
+    return true;
+  }
+  async function newStep() {
+    const r = await api(URLS.saveStep, {project: PROJECT, name: 'Database step ' + (S.steps.length + 1), connection: 'all', sql: '', variables: [], checks: []});
+    if (r.ok) { S.steps.push(r.step); await select(r.step.id); }
+  }
+  async function select(id) {
+    cur = S.steps.find(s => s.id === id) || null; lastRun = null;
+    renderSteps(); renderEditor(); await loadTables();
+  }
+
+  // ---------- tables (IntelliSense data) ----------
+  async function loadTables(refresh) {
+    tables = []; if (!cur) return;
+    const ids = cur.connection === 'all' ? S.connections.map(c => c.id) : [cur.connection];
+    for (const id of ids) {
+      const c = S.connections.find(x => x.id === id); if (!c) continue;
+      const r = await api(URLS.schema(id, refresh));
+      (r.tables || []).forEach(t => tables.push({schema: t.schema, name: t.name, columns: t.columns, db: c.name}));
+      if (!r.ok && r.error) toast(c.name + ': ' + r.error, true);
+    }
+    const m = $('#tableCount'); if (m) m.textContent = tables.length + ' tables';
+  }
+
+  // ---------- editor ----------
+  function renderEditor() {
+    const root = $('#editor'); root.innerHTML = '';
+    if (!cur) { root.append(h('div', {class: 'panel text-center text-muted py-5'}, 'Add a database step to start.')); return; }
+    if (!S.connections.length) root.append(h('div', {class: 'alert alert-warning small'}, 'No database is connected to this project yet. Use the Databases button above.'));
+    const dbSel = h('select', {class: 'form-select form-select-sm', style: 'max-width:230px', onchange: async () => {
+      cur.connection = dbSel.value === 'all' ? 'all' : +dbSel.value; renderSteps(); await loadTables(); }},
+      h('option', {value: 'all'}, 'All databases'), S.connections.map(c => h('option', {value: c.id}, c.name + ' (' + c.type + ')')));
+    dbSel.value = cur.connection;
+    const find = h('input', {class: 'form-control form-control-sm', style: 'width:210px', placeholder: 'Find a table...', autocomplete: 'off'});
+    const findList = h('div', {class: 'ac', style: 'display:none;top:100%;left:0;width:340px'});
+    find.addEventListener('input', () => showFind(find, findList));
+    find.addEventListener('focus', () => showFind(find, findList));
+    document.addEventListener('click', e => { if (!findWrap.contains(e.target)) findList.style.display = 'none'; });
+    const findWrap = h('div', {style: 'position:relative'}, find, findList);
+    const name = h('input', {class: 'form-control form-control-sm fw-semibold', style: 'max-width:280px', value: cur.name,
+      onchange: async e => { cur.name = e.target.value.trim() || cur.name; await persist(cur, true); renderSteps(); }});
+    const ta = h('textarea', {id: 'sql', spellcheck: 'false', rows: 7, placeholder: 'SELECT ... FROM SCHEMA.TABLE WHERE id = \'{{variable}}\''});
+    ta.value = cur.sql;
+    const pre = h('pre', {'aria-hidden': 'true'});
+    const box = h('div', {class: 'ed-box'}, pre, ta);
+    const ac = h('div', {class: 'ac', style: 'display:none'}); box.append(ac);
+    const testBox = h('div', {id: 'testVals', class: 'd-flex flex-wrap gap-2 mt-2'});
+    const out = h('div', {id: 'out', class: 'mt-3'});
+
+    root.append(h('div', {class: 'panel mb-3'},
+      h('div', {class: 'd-flex flex-wrap align-items-center gap-2 mb-2'}, name, dbSel, findWrap,
+        h('button', {class: 'btn btn-sm btn-light border', title: 'Reload tables from the database', onclick: () => loadTables(true).then(() => toast('Tables refreshed.'))}, h('i', {class: 'bi bi-arrow-repeat'})),
+        h('small', {class: 'text-muted', id: 'tableCount'}, tables.length + ' tables'),
+        h('span', {class: 'ms-auto d-flex gap-2'},
+          h('button', {class: 'btn btn-sm btn-outline-pf', onclick: () => run(false)}, h('i', {class: 'bi bi-play'}), ' Run query'),
+          h('button', {class: 'btn btn-sm btn-pf', title: 'Run and write the variables that have Keep ticked into the project Variables', onclick: () => run(true)}, h('i', {class: 'bi bi-play-fill'}), ' Run & save variables'),
+          h('button', {class: 'btn btn-sm btn-light border', onclick: async () => { collect(); if (await persist(cur)) renderSteps(); }}, h('i', {class: 'bi bi-floppy'}), ' Save step'),
+          h('button', {class: 'btn btn-sm btn-light border', title: 'Save this SELECT as a scheduled Data Quality query', onclick: saveAsQuality}, h('i', {class: 'bi bi-shield-check'}), ' Save as Data Quality'))),
+      box, testBox, out));
+    root.append(h('div', {class: 'row g-3'},
+      h('div', {class: 'col-lg-6'}, h('div', {class: 'panel', id: 'varCard'})),
+      h('div', {class: 'col-lg-6'}, h('div', {class: 'panel', id: 'chkCard'}))));
+    attachEditor(ta, pre, ac, testBox);
+    renderCards();
+  }
+  function collect() { cur.sql = $('#sql').value; }
+
+  function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  function highlight(text) {
+    const kw = new RegExp('\\b(?:' + KEYWORDS.map(k => k.replace(' ', '\\s+')).join('|') + ')\\b', 'gi');
+    const re = new RegExp("(--[^\\n]*)|('(?:[^']|'')*')|(\\{\\{\\s*[\\w.\\-$]+\\s*\\}\\})|(" + kw.source + ')', 'gi');
+    return esc(text).replace(re, (m, com, str, v, k) => {
+      if (com) return '<span class="t-com">' + com + '</span>';
+      if (str) return '<span class="t-str">' + str.replace(/\{\{[^}]*\}\}/g, x => varSpan(x)) + '</span>';
+      if (v) return varSpan(v);
+      return '<span class="t-kw">' + m + '</span>';
+    }) + '\n';
+  }
+  function varSpan(v) {
+    const name = v.replace(/[{}\s]/g, '');
+    return '<span class="t-var' + (name in S.variables || (cur.test_values || {})[name] ? '' : ' bad') + '" data-var="' + name + '">' + v + '</span>';
+  }
+  function attachEditor(ta, pre, ac, testBox) {
+    const paint = () => { pre.innerHTML = highlight(ta.value); pre.scrollTop = ta.scrollTop; renderTestInputs(ta, testBox); };
+    ta.addEventListener('input', () => { paint(); suggest(ta, ac); });
+    ta.addEventListener('scroll', () => { pre.scrollTop = ta.scrollTop; });
+    ta.addEventListener('click', () => { ac.style.display = 'none'; });
+    ta.addEventListener('blur', () => setTimeout(() => { ac.style.display = 'none'; }, 150));
+    ta.addEventListener('keydown', e => {
+      if (e.key === ' ' && e.ctrlKey) { e.preventDefault(); suggest(ta, ac, true); return; }
+      if (ac.style.display === 'none') return;
+      const items = [...ac.children]; let i = items.findIndex(x => x.classList.contains('on'));
+      if (e.key === 'ArrowDown') { e.preventDefault(); i = (i + 1) % items.length; }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); i = (i - 1 + items.length) % items.length; }
+      else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); items[Math.max(i, 0)].dispatchEvent(new Event('pick')); return; }
+      else if (e.key === 'Escape') { ac.style.display = 'none'; return; }
+      else return;
+      items.forEach((x, n) => x.classList.toggle('on', n === i));
+    });
+    // hover on a {{variable}}: show its value
+    const tip = h('div', {class: 'tip', style: 'display:none'}); document.body.append(tip);
+    ta.addEventListener('mousemove', e => {
+      const el = document.elementsFromPoint(e.clientX, e.clientY).find(x => x.dataset && x.dataset.var);
+      if (!el) { tip.style.display = 'none'; return; }
+      const n = el.dataset.var, test = (cur.test_values || {})[n];
+      const val = test !== undefined && test !== '' ? test + '  (test value)' : (n in S.variables ? S.variables[n] : null);
+      tip.textContent = val === null ? '{{' + n + '}} is not in the Variables screen' : '{{' + n + '}} = ' + val;
+      tip.style.left = (e.clientX + 12) + 'px'; tip.style.top = (e.clientY + 14) + 'px'; tip.style.display = '';
+    });
+    ta.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
+    paint();
+  }
+  function renderTestInputs(ta, box) {
+    const names = [...new Set([...ta.value.matchAll(/\{\{\s*([\w.\-$]+)\s*\}\}/g)].map(m => m[1]))];
+    box.innerHTML = '';
+    names.forEach(n => {
+      const inp = h('input', {class: 'form-control form-control-sm', style: 'width:150px', placeholder: n in S.variables ? 'project value' : 'type a test value',
+        value: (cur.test_values || {})[n] || '', oninput: e => { (cur.test_values = cur.test_values || {})[n] = e.target.value; }});
+      box.append(h('label', {class: 'small d-flex align-items-center gap-1 mb-0'}, h('span', {class: 't-var px-1' + (n in S.variables ? '' : ' bad')}, '{{' + n + '}}'), inp));
+    });
+    if (names.length) box.prepend(h('span', {class: 'small text-muted align-self-center'}, 'Test values (only for Run query):'));
+  }
+
+  // ---------- IntelliSense ----------
+  function aliases(sql) {
+    const map = {}, re = /\b(?:from|join)\s+(?:([A-Za-z_][\w$#]*)\s*\.\s*)?([A-Za-z_][\w$#]*)(?:\s+(?:as\s+)?([A-Za-z_][\w$#]*))?/gi; let m;
+    while ((m = re.exec(sql))) {
+      const t = tables.find(x => x.name.toLowerCase() === m[2].toLowerCase() && (!m[1] || x.schema.toLowerCase() === m[1].toLowerCase()));
+      if (!t) continue;
+      map[m[2].toLowerCase()] = t;
+      if (m[3] && !KEYWORDS.includes(m[3].toLowerCase())) map[m[3].toLowerCase()] = t;
+    }
+    return map;
+  }
+  function suggest(ta, ac, force) {
+    const pos = ta.selectionStart, before = ta.value.slice(0, pos);
+    let items = [], prefix = '', kind = '';
+    let m = before.match(/\{\{\s*([\w.\-$]*)$/);
+    if (m) {
+      prefix = m[1]; kind = 'var';
+      items = Object.keys(S.variables).filter(k => k.toLowerCase().startsWith(prefix.toLowerCase())).map(k => ({label: k, hint: 'variable', insert: k + '}}', replace: prefix.length}));
+    } else if ((m = before.match(/([A-Za-z_][\w$#]*)\.([\w$#]*)$/))) {
+      const q = m[1].toLowerCase(); prefix = m[2];
+      const t = aliases(ta.value)[q];
+      if (t) items = t.columns.filter(c => c[0].toLowerCase().startsWith(prefix.toLowerCase())).map(c => ({label: c[0], hint: c[1], insert: c[0], replace: prefix.length}));
+      else items = tables.filter(x => x.schema.toLowerCase() === q && x.name.toLowerCase().startsWith(prefix.toLowerCase())).map(x => ({label: x.name, hint: x.db, insert: x.name, replace: prefix.length}));
+    } else {
+      m = before.match(/[\w$#]*$/); prefix = m ? m[0] : '';
+      if (prefix.length < 1 && !force) { ac.style.display = 'none'; return; }
+      const p = prefix.toLowerCase(), refT = Object.values(aliases(ta.value));
+      const cols = [...new Set(refT.flatMap(t => t.columns.map(c => c[0])))].filter(c => c.toLowerCase().startsWith(p)).map(c => ({label: c, hint: 'column', insert: c, replace: prefix.length}));
+      const tabs = tables.filter(t => t.name.toLowerCase().startsWith(p) || t.schema.toLowerCase().startsWith(p)).slice(0, 8).map(t => ({label: t.schema + '.' + t.name, hint: t.db, insert: t.schema + '.' + t.name, replace: prefix.length}));
+      const kws = KEYWORDS.filter(k => k.startsWith(p)).slice(0, 6).map(k => ({label: k.toUpperCase(), hint: 'keyword', insert: k.toUpperCase(), replace: prefix.length}));
+      items = [...cols.slice(0, 8), ...tabs, ...kws];
+    }
+    items = items.slice(0, 12);
+    if (!items.length) { ac.style.display = 'none'; return; }
+    ac.innerHTML = '';
+    items.forEach((it, i) => {
+      const d = h('div', {class: i === 0 ? 'on' : ''}, h('span', {}, it.label), h('small', {}, it.hint));
+      const pick = () => {
+        ta.focus(); ta.setRangeText(it.insert, pos - it.replace, pos, 'end'); ta.dispatchEvent(new Event('input')); ac.style.display = 'none';
+      };
+      d.addEventListener('pick', pick); d.addEventListener('mousedown', e => { e.preventDefault(); pick(); });
+      ac.append(d);
+    });
+    const lines = before.split('\n'); ac.style.left = Math.min(12 + lines[lines.length - 1].length * 7.8, 420) + 'px';
+    ac.style.top = (10 + lines.length * 19.5 - ta.scrollTop) + 'px'; ac.style.display = '';
+  }
+  function showFind(input, list) {
+    const q = input.value.trim().toLowerCase();
+    const hits = tables.filter(t => !q || (t.schema + '.' + t.name).toLowerCase().includes(q)).slice(0, 40);
+    list.innerHTML = '';
+    if (!tables.length) list.append(h('div', {}, h('span', {class: 'text-muted'}, 'No tables loaded for this database.')));
+    hits.forEach(t => list.append(h('div', {onclick: () => {
+      const ta = $('#sql'); ta.focus(); ta.setRangeText(t.schema + '.' + t.name, ta.selectionStart, ta.selectionEnd, 'end');
+      ta.dispatchEvent(new Event('input')); list.style.display = 'none'; input.value = '';
+    }}, h('span', {}, t.schema + '.' + t.name), h('small', {}, t.db))));
+    if (tables.length > hits.length) list.append(h('div', {style: 'cursor:default'}, h('small', {}, 'Type to narrow ' + tables.length + ' tables...')));
+    list.style.display = '';
+  }
+
+  // ---------- run + results ----------
+  async function run(commit) {
+    collect(); const out = $('#out');
+    const conn = S.connections.find(c => c.id === cur.connection);
+    if (!/^\s*[(]*\s*(select|with|show|explain|describe|desc|values)\b/i.test(cur.sql) && !(conn && conn.read_only) &&
+        !confirm('This statement can change data or structure' + (conn ? ' in "' + conn.name + '"' : '') + '. Run it?')) return;
+    out.replaceChildren(h('div', {class: 'text-muted small'}, 'Running...'));
+    const r = await api(URLS.run, {project: PROJECT, connection: cur.connection, sql: cur.sql, variables: cur.variables, checks: cur.checks, test_values: cur.test_values, commit});
+    lastRun = r;
+    if (commit) { const d = await api(URLS.data); if (d.ok) S.variables = d.variables; }
+    renderResult(r, commit); renderCards();
+  }
+  function renderResult(r, commit) {
+    const out = $('#out'); out.innerHTML = '';
+    if (!r.result) { out.append(h('div', {class: 'alert alert-danger small mb-0'}, h('i', {class: 'bi bi-x-circle-fill'}), ' ', r.error || 'The query failed.')); return; }
+    const res = r.result;
+    if (!res.columns.length) {
+      out.append(h('div', {class: 'alert alert-success small mb-0'}, h('i', {class: 'bi bi-check-circle-fill'}), ' Statement executed on ', h('b', {}, r.database),
+        ' in ' + res.ms + ' ms' + (res.rowcount ? ' · ' + res.rowcount + ' row(s) affected' : '') + (res.changed ? ' · committed' : '') + '.'));
+      return;
+    }
+    out.append(h('div', {class: 'small text-muted mb-1'}, res.rows.length + ' row(s)' + (res.truncated ? ' (first ' + res.rows.length + ' shown)' : '') + ' in ' + res.ms + ' ms on ',
+      h('b', {}, r.database), r.checks.length ? '  ·  ' + r.passed + '/' + r.checks.length + ' checks passed' : '',
+      commit && r.saved.length ? '  ·  saved to Variables: ' + r.saved.join(', ') : ''));
+    r.problems && r.problems.forEach(p => out.append(h('div', {class: 'small text-danger'}, p)));
+    const head = h('tr', {}, h('th', {class: 'rn'}, '#'), res.columns.map(c => h('th', {}, c)));
+    const body = res.rows.map((row, ri) => h('tr', {}, h('td', {class: 'rn'}, ri + 1), row.map((v, ci) =>
+      h('td', {title: 'Click for options', onclick: e => cellMenu(e, res.columns[ci], ri + 1, v)}, v === null ? h('i', {class: 'text-muted'}, 'NULL') : String(v)))));
+    out.append(h('div', {class: 'grid-wrap'}, h('table', {class: 'table table-sm table-hover mb-0'}, h('thead', {}, head), h('tbody', {}, body))));
+  }
+  function cellMenu(e, column, row, value) {
+    document.querySelectorAll('.pop').forEach(p => p.remove());
+    const nameIn = h('input', {class: 'form-control form-control-sm', placeholder: 'variable name', value: column.toLowerCase().replace(/[^a-z0-9_]/g, '_')});
+    const pop = h('div', {class: 'pop', style: 'left:' + Math.min(e.clientX, innerWidth - 290) + 'px;top:' + Math.min(e.clientY + 8, innerHeight - 190) + 'px'},
+      h('div', {class: 'fw-semibold mb-1'}, column + ' · row ' + row), h('div', {class: 'text-muted text-break mb-2'}, value === null ? 'NULL' : String(value).slice(0, 120)),
+      nameIn,
+      h('button', {class: 'btn btn-sm btn-pf w-100 mt-2', onclick: () => {
+        const n = nameIn.value.trim(); if (!n) return;
+        upsert(cur.variables, 'name', n, {name: n, column, row, keep: true}); pop.remove(); renderCards(); toast('Variable ' + n + ' added. Press Save step.');
+      }}, 'Save in a variable'),
+      h('button', {class: 'btn btn-sm btn-outline-pf w-100 mt-1', onclick: () => {
+        cur.checks.push(value === null ? {column, row, op: 'is_null', expected: ''} : {column, row, op: 'eq', expected: String(value)});
+        pop.remove(); renderCards(); toast('Check added. Press Save step.');
+      }}, 'Add check'));
+    document.body.append(pop);
+    setTimeout(() => document.addEventListener('click', function f(ev) { if (!pop.contains(ev.target)) { pop.remove(); document.removeEventListener('click', f); } }), 0);
+    nameIn.focus(); nameIn.select(); e.stopPropagation();
+  }
+  function upsert(arr, key, val, item) { const i = arr.findIndex(x => x[key] === val); if (i >= 0) arr[i] = item; else arr.push(item); }
+
+  // ---------- Variables and Checks cards ----------
+  function renderCards() {
+    if (!cur) return;
+    const caps = (lastRun && lastRun.captured) || {}, checkRes = (lastRun && lastRun.checks) || [];
+    const vc = $('#varCard'), cc = $('#chkCard'); vc.innerHTML = ''; cc.innerHTML = '';
+    vc.append(h('h6', {}, h('i', {class: 'bi bi-braces text-success'}), ' Variables ', h('span', {class: 'text-muted fw-normal small'}, 'values saved from the answer')));
+    if (!cur.variables.length) vc.append(h('div', {class: 'small text-muted mb-2'}, 'Click a value in the answer and choose Save in a variable.'));
+    cur.variables.forEach((v, i) => {
+      const f = (k, ph, w) => h('input', {class: 'form-control form-control-sm', placeholder: ph, value: v[k] ?? '', style: w || '', oninput: e => { v[k] = k === 'row' ? (parseInt(e.target.value) || 1) : e.target.value; }});
+      const keep = h('label', {class: 'small text-nowrap', title: 'Write this value into the project Variables when the step runs'}, h('input', {type: 'checkbox', class: 'form-check-input me-1', ...(v.keep ? {checked: true} : {}), onchange: e => { v.keep = e.target.checked; }}), 'Keep');
+      vc.append(h('div', {class: 'ent'}, f('name', 'name'), f('column', 'column'), f('row', 'row', 'width:60px'), keep,
+        h('span', {class: 'text-nowrap'}, h('button', {class: 'btn btn-sm btn-light border', onclick: async () => { collect(); if (await persist(cur)) renderCards(); }}, 'Update'), ' ',
+          h('button', {class: 'btn btn-sm btn-light border text-danger', onclick: async () => { cur.variables.splice(i, 1); collect(); await persist(cur, true); renderCards(); }}, 'Delete'))));
+      if (caps[v.name] !== undefined) vc.append(h('div', {class: 'small text-muted mb-2 ps-1 text-break'}, '→ ', h('code', {}, caps[v.name])));
+    });
+    vc.append(h('button', {class: 'btn btn-sm btn-outline-pf', onclick: () => { cur.variables.push({name: '', column: '', row: 1, keep: false}); renderCards(); }}, '+ Add variable'));
+
+    cc.append(h('h6', {}, h('i', {class: 'bi bi-check2-square text-success'}), ' Checks ', h('span', {class: 'text-muted fw-normal small'}, 'what the answer must show')));
+    if (!cur.checks.length) cc.append(h('div', {class: 'small text-muted mb-2'}, 'Click a value in the answer and choose Add check.'));
+    cur.checks.forEach((c, i) => {
+      const res = checkRes[i];
+      const op = h('select', {class: 'form-select form-select-sm', onchange: e => { c.op = e.target.value; renderCards(); }}, S.ops.map(o => h('option', {value: o.key}, o.label)));
+      op.value = c.op;
+      const meta = S.ops.find(o => o.key === c.op) || {};
+      const col = h('input', {class: 'form-control form-control-sm', placeholder: 'column', value: c.column || '', ...(meta.rows ? {disabled: true} : {}), oninput: e => { c.column = e.target.value; }});
+      const row = h('input', {class: 'form-control form-control-sm', placeholder: 'row', value: c.row ?? 1, ...(meta.rows ? {disabled: true} : {}), oninput: e => { c.row = parseInt(e.target.value) || 1; }});
+      const exp = h('input', {class: 'form-control form-control-sm', placeholder: meta.no_value ? '' : 'expected / {{var}}', value: c.expected || '', ...(meta.no_value ? {disabled: true} : {}), oninput: e => { c.expected = e.target.value; }});
+      cc.append(h('div', {class: 'ent chk'}, col, row, op, exp,
+        h('span', {class: 'text-nowrap'}, res ? h('i', {class: 'bi ' + (res.ok ? 'bi-check-circle-fill ok-b' : 'bi-x-circle-fill bad-b'), title: res.ok ? 'passed' : 'actual: ' + res.actual}) : '', ' ',
+          h('button', {class: 'btn btn-sm btn-light border', onclick: async () => { collect(); if (await persist(cur)) renderCards(); }}, 'Update'), ' ',
+          h('button', {class: 'btn btn-sm btn-light border text-danger', onclick: async () => { cur.checks.splice(i, 1); collect(); await persist(cur, true); renderCards(); }}, 'Delete'))));
+      if (res && !res.ok) cc.append(h('div', {class: 'small text-danger mb-2 ps-1'}, res.error || ('Actual: ' + (res.actual === null ? 'NULL' : res.actual))));
+    });
+    cc.append(h('button', {class: 'btn btn-sm btn-outline-pf', onclick: () => { cur.checks.push({column: '', row: 1, op: 'eq', expected: ''}); renderCards(); }}, '+ Add check'));
+  }
+
+  // ---------- Database Explorer (Tables, Views, Procedures ... Database Links) ----------
+  let expDb = null, expOpen = {}, expData = {}, expFilter = '', expCols = {}, expTableCols = null;
+  function insertAtCursor(text) {
+    const ta = $('#sql'); if (!ta) { toast('Open a step first.', true); return; }
+    ta.focus(); ta.setRangeText(text, ta.selectionStart, ta.selectionEnd, 'end'); ta.dispatchEvent(new Event('input'));
+  }
+  async function loadCategory(key) {
+    expData[key] = {loading: true}; renderExplorerTree();
+    const r = await api('/database-testing/studio/explorer/' + expDb + '/' + key + '/');
+    expData[key] = r.ok ? {items: r.items, supported: r.supported} : {error: r.error};
+    renderExplorerTree();
+  }
+  function renderExplorer() {
+    const box = $('#explorer'); box.innerHTML = '';
+    box.append(h('h6', {class: 'mt-3 mb-2'}, h('i', {class: 'bi bi-diagram-3 text-success'}), ' Database Explorer'));
+    if (!S.connections.length) { box.append(h('div', {class: 'small text-muted'}, 'Connect a database first (Databases button).')); return; }
+    if (!S.connections.some(c => c.id === expDb)) expDb = cur && cur.connection !== 'all' ? cur.connection : S.connections[0].id;
+    const sel = h('select', {class: 'form-select form-select-sm mb-2', onchange: e => { expDb = +e.target.value; expData = {}; expOpen = {}; expTableCols = null; renderExplorer(); }},
+      S.connections.map(c => h('option', {value: c.id}, c.name + (c.read_only ? ' (read only)' : ''))));
+    sel.value = expDb;
+    const find = h('input', {class: 'form-control form-control-sm mb-2', placeholder: 'Search objects...', value: expFilter, oninput: e => { expFilter = e.target.value; renderExplorerTree(); }});
+    box.append(sel, find, h('div', {id: 'expTree'}));
+    renderExplorerTree();
+  }
+  function renderExplorerTree() {
+    const tree = $('#expTree'); if (!tree) return; tree.innerHTML = '';
+    const c = S.connections.find(x => x.id === expDb), q = expFilter.trim().toLowerCase();
+    S.categories.forEach(cat => {
+      const has = c.objects[cat.key], data = expData[cat.key], open = !!expOpen[cat.key];
+      const count = data && data.items ? ' (' + data.items.length + ')' : '';
+      tree.append(h('div', {class: 'd-flex align-items-center gap-2 py-1 small ' + (has ? '' : 'text-muted'), style: 'cursor:' + (has ? 'pointer' : 'default'), title: has ? '' : 'Not available for ' + c.type,
+        onclick: () => { if (!has) return; expOpen[cat.key] = !open; if (!open && !data) loadCategory(cat.key); else renderExplorerTree(); }},
+        h('i', {class: 'bi bi-chevron-' + (open ? 'down' : 'right'), style: 'font-size:.7rem;width:10px'}), h('i', {class: 'bi bi-' + cat.icon + ' text-success'}), cat.label + count));
+      if (!open) return;
+      if (!data || data.loading) { tree.append(h('div', {class: 'small text-muted ps-4'}, 'Loading...')); return; }
+      if (data.error) { tree.append(h('div', {class: 'small text-danger ps-4 text-break'}, data.error)); return; }
+      const items = data.items.filter(i => !q || (i.schema + '.' + i.name + ' ' + i.detail).toLowerCase().includes(q));
+      if (!items.length) tree.append(h('div', {class: 'small text-muted ps-4'}, data.items.length ? 'No match.' : 'None.'));
+      items.slice(0, 150).forEach(i => {
+        const full = i.schema ? i.schema + '.' + i.name : i.name;
+        const canDef = !['constraints', 'dblinks'].includes(cat.key);
+        tree.append(h('div', {class: 'd-flex align-items-center gap-1 ps-4 py-0 small', style: 'cursor:pointer', title: i.detail ? full + ' · ' + i.detail : full},
+          h('span', {class: 'text-truncate flex-grow-1', onclick: () => insertAtCursor(full)}, i.name, i.detail ? h('span', {class: 'text-muted'}, '  ' + i.detail) : ''),
+          canDef ? h('i', {class: 'bi bi-file-earmark-code text-secondary', title: 'Show definition', onclick: () => showDefinition(cat, i)}) : ''));
+      });
+      if (items.length > 150) tree.append(h('div', {class: 'small text-muted ps-4'}, 'Showing 150 of ' + items.length + '. Type in the search box.'));
+    });
+  }
+  async function showDefinition(cat, item) {
+    const r = await api('/database-testing/studio/explorer/' + expDb + '/definition/?category=' + cat.key + '&schema=' + encodeURIComponent(item.schema) + '&name=' + encodeURIComponent(item.name));
+    const text = r.ok ? (r.text || '(empty)') : r.error;
+    const back = h('div', {style: 'position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:1090;display:flex;align-items:center;justify-content:center;padding:16px', onclick: e => { if (e.target === back) back.remove(); }},
+      h('div', {class: 'bg-white rounded p-3', style: 'width:760px;max-width:100%;max-height:88vh;display:flex;flex-direction:column'},
+        h('div', {class: 'd-flex align-items-center mb-2'}, h('b', {}, cat.label + ' · ' + (item.schema ? item.schema + '.' : '') + item.name),
+          h('span', {class: 'ms-auto d-flex gap-2'},
+            r.ok ? h('button', {class: 'btn btn-sm btn-outline-pf', onclick: () => { insertAtCursor(text); back.remove(); }}, 'Use in editor') : '',
+            h('button', {class: 'btn btn-sm btn-light border', onclick: () => back.remove()}, 'Close'))),
+        h('pre', {class: 'border rounded p-2 small mb-0', style: 'overflow:auto;white-space:pre-wrap;' + (r.ok ? '' : 'color:#991b1b')}, text)));
+    document.body.append(back);
+  }
+
+  // hands the query to the Data Quality page, which opens a new rule filled in
+  function saveAsQuality() {
+    collect();
+    let id = cur.connection;
+    if (id === 'all') id = lastRun && lastRun.connection_id;
+    if (!id) { toast('Pick a database (or run the query once) first.', true); return; }
+    if (!cur.sql.trim()) { toast('Write a query first.', true); return; }
+    try { sessionStorage.setItem('dqDraft', JSON.stringify({name: cur.name, sql: cur.sql, connection: id})); } catch (e) {}
+    location.href = '/database-testing/quality/?project=' + PROJECT + '&new=1';
+  }
+
+  // ---------- boot ----------
+  $('#newStep').addEventListener('click', newStep);
+  api(URLS.data).then(async d => {
+    if (!d.ok) { $('#editor').textContent = d.error || 'Could not load.'; return; }
+    S = d; cur = S.steps[0] || null; renderSteps(); renderEditor(); renderExplorer(); await loadTables();
+  });
+})();
+</script>
+{% endverbatim %}
+{% endif %}
+{% endblock %}

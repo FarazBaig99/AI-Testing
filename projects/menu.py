@@ -40,10 +40,7 @@ MENU = [
          'about': 'Manage automated test suites and their run results.',
          'planned': ['Automation suites and scripts', 'Run history and reports', 'Link to automatable test cases']},
         {'slug': 'api-testing', 'label': 'API Testing', 'icon': 'terminal', 'url_name': 'api_workspace'},
-        {'slug': 'database-testing', 'label': 'Database Testing', 'icon': 'database',
-         'about': 'Verify application data directly in the database during test execution.',
-         'planned': ['Database connections per environment', 'SQL query checks with expected results',
-                     'Attach query results as test evidence']},
+        {'slug': 'database-testing', 'label': 'Database Testing', 'icon': 'database', 'url_name': 'db_studio'},
         {'slug': 'performance', 'label': 'Performance Testing', 'icon': 'speedometer2',
          'about': 'Plan and record load, stress and response-time tests.',
          'planned': ['Performance test plans', 'Response time and throughput results', 'Baseline comparison']},
@@ -110,6 +107,8 @@ def active_slug(request):
         return 'projects'
     if name and name.startswith('org_'):
         return 'org-team'
+    if name and name.startswith('db_'):
+        return 'database-testing'
     if name and name.startswith('api_'):
         return 'api-testing'
     if request.path.startswith('/projects/'):

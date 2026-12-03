@@ -1,0 +1,192 @@
+{% extends "base.html" %}
+{% block title %}Data Quality{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<style>
+  .q-wrap{display:grid;grid-template-columns:300px 1fr;gap:14px;align-items:start}
+  @media(max-width:900px){.q-wrap{grid-template-columns:1fr}}
+  .q-card{border:1px solid #e2e8f0;border-radius:8px;background:#fff;padding:8px 10px;margin-bottom:8px;cursor:pointer}
+  .q-card.on{border-color:#198754;background:#ecfdf5}
+  .dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#94a3b8}
+  .dot.pass{background:#16a34a}.dot.fail{background:#dc2626}.dot.error{background:#d97706}
+  .sev{font-size:.66rem;border-radius:4px;padding:1px 6px;color:#fff;text-transform:uppercase}
+  .sev.low{background:#64748b}.sev.medium{background:#d97706}.sev.high{background:#ea580c}.sev.critical{background:#b91c1c}
+  .grid-wrap{max-height:260px;overflow:auto;border:1px solid #e2e8f0;border-radius:6px}
+  .grid-wrap table{font-size:.8rem;margin:0}.grid-wrap th{position:sticky;top:0;background:#f1f5f9;white-space:nowrap}
+  .grid-wrap td{white-space:nowrap;max-width:300px;overflow:hidden;text-overflow:ellipsis}
+  .hist{display:flex;gap:4px;flex-wrap:wrap}.hist span{font-size:.7rem;border-radius:4px;padding:2px 6px;color:#fff;background:#94a3b8}
+  .hist .pass{background:#16a34a}.hist .fail{background:#dc2626}.hist .error{background:#d97706}
+  .ai{border-left:4px solid #6366f1;background:#eef2ff;border-radius:6px;padding:10px 12px;font-size:.85rem}
+  .sug{border:1px dashed #a5b4fc;border-radius:8px;padding:8px 10px;margin-bottom:8px;background:#fff}
+  .sug code{display:block;font-size:.75rem;white-space:pre-wrap;color:#334155;margin-top:4px}
+  textarea.sql{font:13px/1.5 Consolas,Menlo,monospace}
+  .toast-b{position:fixed;right:20px;bottom:20px;color:#fff;padding:7px 12px;border-radius:6px;font-size:.82rem;z-index:80}
+</style>
+<div class="pf">
+  <div class="pf-head mb-3 d-flex flex-wrap align-items-center gap-3">
+    <div class="me-auto">
+      <div class="pf-eyebrow">Quality Engineering</div>
+      <h4 class="fw-bold mb-0"><i class="bi bi-shield-check text-success"></i> Data Quality</h4>
+      <small class="text-muted">Save the queries that must always return clean data. They run on a schedule and tell you when data goes wrong.</small>
+    </div>
+    {% if project %}
+    <form method="get" class="d-flex align-items-center gap-2">
+      <label class="small fw-semibold mb-0">Project</label>
+      <select name="project" class="form-select form-select-sm" onchange="this.form.submit()">
+        {% for p in projects %}<option value="{{ p.pk }}" {% if p.pk == project.pk %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+      </select>
+    </form>
+    {% endif %}
+  </div>
+  {% if not project %}
+    <div class="panel text-center text-muted py-5">Create a project first.</div>
+  {% else %}
+  {% include "dbtesting/_nav.html" with tab="quality" %}
+  <div class="q-wrap">
+    <div>
+      <div class="d-flex align-items-center mb-2"><h6 class="mb-0">Quality rules</h6>
+        <button class="btn btn-sm btn-pf ms-auto" id="newRule"><i class="bi bi-plus-lg"></i> New rule</button></div>
+      <div id="ruleList"></div>
+      <div id="brainBox"></div>
+    </div>
+    <div id="main"></div>
+  </div>
+  {% endif %}
+</div>
+
+{% if project %}
+<script>
+window.DQ = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', openNew: {{ request.GET.new|yesno:"true,false" }},
+  data: '{% url "db_quality_data" %}?project={{ project.pk }}', save: '{% url "db_quality_save" %}'};
+</script>
+{% verbatim %}
+<script>
+(function () {
+  const PROJECT = DQ.project;
+  let S = {rules: [], connections: [], suggestions: [], profile: {}, expect: [], severity: [], schedule: []};
+  let cur = null;                       // rule shown: an object (saved or a draft with id null)
+  const $ = s => document.querySelector(s);
+  function h(tag, attrs, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+      else if (v === true) e.setAttribute(k, ''); else if (v !== false && v != null) e.setAttribute(k, v);
+    }
+    kids.flat().forEach(c => { if (c != null) e.append(c.nodeType ? c : document.createTextNode(c)); });
+    return e;
+  }
+  async function api(url, body) {
+    const r = await fetch(url, body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': DQ.csrf}, body: JSON.stringify(body)});
+    return r.json();
+  }
+  function toast(msg, bad) { const t = h('div', {class: 'toast-b', style: 'background:' + (bad ? '#991b1b' : '#166534')}, msg); document.body.append(t); setTimeout(() => t.remove(), 3000); }
+  const statusText = {pass: 'Clean', fail: 'Violations', error: 'Could not run', '': 'Never run'};
+
+  function blank(extra) {
+    return Object.assign({id: null, name: '', description: '', sql: '', connection: S.connections[0] && S.connections[0].id, expect: 'no_rows',
+      severity: 'medium', schedule: 'daily', run_at: '06:00', enabled: true, notify_emails: '', source_key: '', last: null, explain: [], history: []}, extra || {});
+  }
+  function renderList() {
+    const box = $('#ruleList'); box.innerHTML = '';
+    if (!S.rules.length) box.append(h('div', {class: 'small text-muted'}, 'No quality rules yet. Press New rule, or use a suggestion.'));
+    S.rules.forEach(r => box.append(h('div', {class: 'q-card' + (cur && cur.id === r.id ? ' on' : ''), onclick: () => { cur = r; render(); }},
+      h('div', {class: 'd-flex align-items-center gap-2'}, h('span', {class: 'dot ' + r.last_status}), h('b', {class: 'small text-truncate'}, r.name), h('span', {class: 'sev ms-auto ' + r.severity}, r.severity)),
+      h('div', {class: 'small text-muted'}, r.database + ' · ' + (r.schedule === 'manual' ? 'manual' : r.schedule === 'hourly' ? 'every hour' : 'daily ' + r.run_at)),
+      h('div', {class: 'small ' + (r.last_status === 'fail' ? 'text-danger' : 'text-muted')}, r.last_run_at ? statusText[r.last_status] + (r.last_status === 'fail' ? ' (' + r.last_violations + ')' : '') + ' · ' + r.last_run_at : 'Never run'))));
+  }
+  function renderBrain() {
+    const box = $('#brainBox'); box.innerHTML = '';
+    const p = S.profile || {};
+    box.append(h('h6', {class: 'mt-3 mb-1'}, h('i', {class: 'bi bi-stars text-primary'}), ' What the Brain knows'));
+    if (!p.tables_known) { box.append(h('div', {class: 'small text-muted'}, 'Nothing yet. Run queries in the Studio: the Brain remembers the tables, columns and values you look at.')); return; }
+    box.append(h('div', {class: 'small text-muted mb-1'}, p.tables_known + ' table(s) learned from your queries'));
+    p.top_tables.forEach(t => box.append(h('div', {class: 'small'}, h('b', {}, t.table), ' · ' + t.queries + ' queries · ' + t.columns + ' columns')));
+  }
+  function render() { renderList(); renderBrain(); renderMain(); }
+
+  function renderMain() {
+    const root = $('#main'); root.innerHTML = '';
+    if (!S.connections.length) { root.append(h('div', {class: 'alert alert-warning small'}, 'Connect a database first (Studio → Databases).')); return; }
+    if (S.suggestions.length) {
+      const box = h('div', {class: 'panel mb-3'}, h('h6', {}, h('i', {class: 'bi bi-stars text-primary'}), ' Suggested rules ', h('span', {class: 'text-muted fw-normal small'}, 'learned from what you query')));
+      S.suggestions.slice(0, 5).forEach(s => box.append(h('div', {class: 'sug'},
+        h('div', {class: 'd-flex align-items-center gap-2'}, h('b', {class: 'small'}, s.title), h('span', {class: 'sev ' + s.severity}, s.severity),
+          h('button', {class: 'btn btn-sm btn-outline-pf ms-auto', onclick: () => { cur = blank({name: s.title, sql: s.sql, connection: s.connection, severity: s.severity, expect: s.expect, source_key: s.key}); render(); }}, 'Create rule')),
+        h('div', {class: 'small text-muted'}, s.why), h('code', {}, s.sql))));
+      root.append(box);
+    }
+    if (!cur) { root.append(h('div', {class: 'panel text-center text-muted py-5'}, 'Select a rule, or press New rule.')); return; }
+    root.append(editor(cur));
+    if (cur.id) root.append(results(cur));
+  }
+
+  function editor(r) {
+    const f = (label, el, col) => h('div', {class: col || 'col-md-6'}, h('label', {class: 'form-label small fw-semibold'}, label), el);
+    const inp = (k, ph) => h('input', {class: 'form-control form-control-sm', value: r[k] || '', placeholder: ph || '', oninput: e => { r[k] = e.target.value; }});
+    const sel = (k, opts) => { const s = h('select', {class: 'form-select form-select-sm', onchange: e => { r[k] = k === 'connection' ? +e.target.value : e.target.value; if (k === 'schedule') renderMain(); }},
+      opts.map(o => h('option', {value: o.key ?? o.id}, o.label ?? o.name))); s.value = r[k]; return s; };
+    const sql = h('textarea', {class: 'form-control sql', rows: 5, spellcheck: 'false', placeholder: 'SELECT * FROM SCHEMA.PAYMENTS WHERE AMOUNT < 0', oninput: e => { r.sql = e.target.value; }}); sql.value = r.sql;
+    const time = h('input', {type: 'time', class: 'form-control form-control-sm', value: r.run_at, oninput: e => { r.run_at = e.target.value; }});
+    return h('div', {class: 'panel mb-3'},
+      h('div', {class: 'row g-2'},
+        f('Rule name *', inp('name', 'Amount must not be negative'), 'col-md-6'),
+        f('Database *', sel('connection', S.connections), 'col-md-3'),
+        f('Severity', sel('severity', S.severity), 'col-md-3'),
+        f('Query that finds bad data *', sql, 'col-12'),
+        f('Healthy answer', sel('expect', S.expect), 'col-md-6'),
+        f('Run', sel('schedule', S.schedule), 'col-md-3'),
+        r.schedule === 'daily' ? f('At', time, 'col-md-3') : h('div', {class: 'col-md-3'}),
+        f('E-mail when it fails (comma separated)', inp('notify_emails', 'qa-team@company.com'), 'col-md-8'),
+        h('div', {class: 'col-md-4 d-flex align-items-end'}, h('label', {class: 'form-check small'}, h('input', {type: 'checkbox', class: 'form-check-input me-1', ...(r.enabled ? {checked: true} : {}), onchange: e => { r.enabled = e.target.checked; }}), 'Schedule is on'))),
+      h('div', {class: 'd-flex gap-2 mt-3'},
+        h('button', {class: 'btn btn-pf btn-sm', onclick: save}, h('i', {class: 'bi bi-floppy'}), ' Save rule'),
+        r.id ? h('button', {class: 'btn btn-outline-pf btn-sm', onclick: runNow}, h('i', {class: 'bi bi-play'}), ' Run now') : '',
+        r.id ? h('button', {class: 'btn btn-light border btn-sm text-danger ms-auto', onclick: remove}, h('i', {class: 'bi bi-trash'}), ' Delete') : ''),
+      r.next_run_at ? h('div', {class: 'small text-muted mt-2'}, 'Next run: ' + r.next_run_at) : '');
+  }
+  function results(r) {
+    const box = h('div', {class: 'panel'});
+    box.append(h('h6', {}, h('span', {class: 'dot ' + r.last_status}), ' Latest result ', h('span', {class: 'fw-normal small text-muted'}, r.last_run_at ? statusText[r.last_status] + ' · ' + r.last_run_at : 'Not run yet')));
+    if (r.explain && r.explain.length) box.append(h('div', {class: 'ai mb-3'}, h('div', {class: 'fw-semibold mb-1'}, h('i', {class: 'bi bi-stars'}), ' Brain analysis'), r.explain.map(l => h('div', {}, l))));
+    const last = r.last;
+    if (last && last.error && last.status === 'error') box.append(h('div', {class: 'alert alert-warning small'}, last.error));
+    if (last && last.columns && last.columns.length && last.sample.length) {
+      box.append(h('div', {class: 'small text-muted mb-1'}, 'Rows that break the rule' + (last.truncated ? ' (first ' + last.sample.length + ' shown)' : '') + ':'));
+      box.append(h('div', {class: 'grid-wrap mb-3'}, h('table', {class: 'table table-sm mb-0'}, h('thead', {}, h('tr', {}, last.columns.map(c => h('th', {}, c)))),
+        h('tbody', {}, last.sample.map(row => h('tr', {}, row.map(v => h('td', {}, v === null ? h('i', {class: 'text-muted'}, 'NULL') : String(v)))))))));
+    }
+    if (r.history.length) box.append(h('div', {class: 'small text-muted mb-1'}, 'History (newest first):'), h('div', {class: 'hist'}, r.history.map(x => h('span', {class: x.status, title: x.at + ' · ' + x.trigger + (x.error ? ' · ' + x.error : '')}, x.status === 'pass' ? 'OK' : x.status === 'fail' ? x.violations : '!'))));
+    return box;
+  }
+
+  async function save() {
+    const r = await api(DQ.save, Object.assign({project: PROJECT}, cur));
+    if (!r.ok) { toast(r.error || 'Could not save.', true); return; }
+    await reload(r.rule.id); toast('Rule saved.');
+  }
+  async function runNow() {
+    const r = await api('/database-testing/quality/' + cur.id + '/run/', {});
+    if (r.ok) { await reload(cur.id); toast('Run finished.'); } else toast('Run failed.', true);
+  }
+  async function remove() {
+    if (!confirm('Delete rule "' + cur.name + '" and its history?')) return;
+    await api('/database-testing/quality/' + cur.id + '/delete/', {}); cur = null; await reload();
+  }
+  async function reload(selectId) {
+    const d = await api(DQ.data); if (!d.ok) return; S = d;
+    cur = selectId ? S.rules.find(x => x.id === selectId) || null : (cur && cur.id ? S.rules.find(x => x.id === cur.id) || null : cur);
+    render();
+  }
+  $('#newRule').addEventListener('click', () => { cur = blank(); render(); });
+  api(DQ.data).then(d => {
+    if (!d.ok) { $('#main').textContent = d.error || 'Could not load.'; return; }
+    S = d; cur = S.rules[0] || null;
+    let draft = null; try { draft = JSON.parse(sessionStorage.getItem('dqDraft') || 'null'); sessionStorage.removeItem('dqDraft'); } catch (e) {}
+    if (draft && DQ.openNew) cur = blank({name: draft.name, sql: draft.sql, connection: draft.connection});
+    render();
+  });
+})();
+</script>
+{% endverbatim %}
+{% endif %}
+{% endblock %}

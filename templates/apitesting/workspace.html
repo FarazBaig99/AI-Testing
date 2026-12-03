@@ -106,6 +106,11 @@
   #bindPop .vp-scope.off { opacity: .5; cursor: not-allowed; }
   #bindPop .vp-scope small { display: block; color: #64748b; }
   .aw .stat { font-weight: 700; }
+  /* the global .stat card style (16px padding) made every request row 55px tall: keep the status code compact */
+  .aw .tree .req .stat { padding: 0; border-radius: 0; flex-shrink: 0; }
+  .aw .tree .req { padding-top: 2px; padding-bottom: 2px; }
+  .aw .nm-pre { display: none; }                         /* "Verify GET " is the same on every row: the badge already says GET */
+  .aw .col-sum { font-size: .68rem; font-weight: 700; margin-left: 4px; white-space: nowrap; }
   .aw .stat-2 { color: #16a34a; } .aw .stat-3 { color: #2563eb; } .aw .stat-4 { color: #d97706; } .aw .stat-5, .aw .stat-0 { color: #dc2626; }
   .aw .diag-dot { display: none; width: 7px; height: 7px; border-radius: 50%; background: #dc2626; vertical-align: 1px; margin-left: 2px; }
   .aw #diagTab.has-issue .diag-dot { display: inline-block; }
@@ -198,9 +203,14 @@
     <button type="button" class="btn btn-sm btn-light border" id="varsBtn" title="Global and environment variables"><i class="bi bi-braces"></i> Variables</button>
     <a class="btn btn-sm btn-light border" href="{% url "api_lov_page" %}" title="LOV Management: categories of values filled into requests (defined values, unique values, dates, generated values)"><i class="bi bi-list-check"></i> LOV</a>
     <a class="btn btn-sm btn-light border" href="{% url "api_workflow_list" %}" title="Workflows: chain APIs on a canvas, pass a response value into the next, run the whole chain"><i class="bi bi-diagram-3"></i> Workflows</a>
-    <a href="{% url 'db_config' %}{% if selected %}?project={{ selected.0.project.pk }}{% endif %}" class="btn btn-sm btn-light border" title="Connect the project to its databases (Oracle, MySQL, MariaDB, PostgreSQL, SQL Server...)"><i class="bi bi-database-gear"></i> Database Configuration</a>
-    <a href="{% url 'api_mail_settings' %}" class="btn btn-sm btn-light border" title="SMTP server for run reports"><i class="bi bi-envelope-gear"></i> Mail Settings</a>
-    <a href="{% url 'api_integrations' %}" class="btn btn-sm btn-light border" title="ClickUp / Jira defects and CI/CD trigger"><i class="bi bi-plug"></i> Integrations</a>
+    <div class="dropdown">
+      <button type="button" class="btn btn-sm btn-light border dropdown-toggle" data-bs-toggle="dropdown" title="Less used settings"><i class="bi bi-three-dots"></i> More</button>
+      <ul class="dropdown-menu dropdown-menu-end small">
+        <li><a class="dropdown-item small" href="{% url 'db_config' %}{% if selected %}?project={{ selected.0.project.pk }}{% endif %}"><i class="bi bi-database-gear"></i> Database Configuration <span class="text-muted d-block" style="font-size:.7rem">Connect the project to its databases</span></a></li>
+        <li><a class="dropdown-item small" href="{% url 'api_mail_settings' %}"><i class="bi bi-envelope-gear"></i> Mail Settings <span class="text-muted d-block" style="font-size:.7rem">SMTP server for run reports</span></a></li>
+        <li><a class="dropdown-item small" href="{% url 'api_integrations' %}"><i class="bi bi-plug"></i> Integrations <span class="text-muted d-block" style="font-size:.7rem">ClickUp / Jira defects, CI/CD trigger</span></a></li>
+      </ul>
+    </div>
     <div class="dropdown">
       <button class="btn btn-sm btn-pf dropdown-toggle" data-bs-toggle="dropdown"><i class="bi bi-upload"></i> Import API</button>
       <ul class="dropdown-menu dropdown-menu-end small">
@@ -223,7 +233,21 @@
           <button type="button" data-side="apis" class="{% if tab != 'collections' %}active{% endif %}"><i class="bi bi-plug"></i> APIs</button>
           <button type="button" data-side="collections" class="{% if tab == 'collections' %}active{% endif %}"><i class="bi bi-collection"></i> Collections <span class="badge text-bg-light border">{{ collections|length }}</span></button>
         </div>
-        <div class="p-2 border-bottom"><input id="treeSearch" class="form-control form-control-sm" placeholder="Search name, method or path..."></div>
+        <div class="p-2 border-bottom">
+          <div class="d-flex gap-1">
+            <input id="treeSearch" class="form-control form-control-sm" placeholder="Search name, method or path...   ( / )">
+            <button type="button" class="btn btn-sm btn-light border" id="treeExpand" title="Expand all folders"><i class="bi bi-arrows-expand"></i></button>
+            <button type="button" class="btn btn-sm btn-light border" id="treeCollapse" title="Collapse all folders"><i class="bi bi-arrows-collapse"></i></button>
+          </div>
+          <div class="d-flex flex-wrap gap-1 mt-2" id="methodChips">
+            <button type="button" class="btn btn-sm btn-pf py-0 px-2 mchip active" data-m="">All</button>
+            <button type="button" class="btn btn-sm btn-light border py-0 px-2 mchip" data-m="GET">GET</button>
+            <button type="button" class="btn btn-sm btn-light border py-0 px-2 mchip" data-m="POST">POST</button>
+            <button type="button" class="btn btn-sm btn-light border py-0 px-2 mchip" data-m="PUT">PUT</button>
+            <button type="button" class="btn btn-sm btn-light border py-0 px-2 mchip" data-m="PATCH">PATCH</button>
+            <button type="button" class="btn btn-sm btn-light border py-0 px-2 mchip" data-m="DELETE">DELETE</button>
+          </div>
+        </div>
 
         <div class="tree" id="side-apis" {% if tab == 'collections' %}hidden{% endif %}>
           {% for g in groups %}
@@ -277,11 +301,28 @@
     <!-- right: request builder + response -->
     <div class="col-lg-8 col-xl-9" id="mainCol">
       <div class="main p-3">
-        <div id="emptyState" class="text-center text-muted py-5">
-          <i class="bi bi-send fs-1 text-success"></i>
-          <h6 class="mt-2">Pick an API on the left</h6>
-          <p class="small mb-3">Its method, URL and request payload fill in automatically. Change the values and press <b>Send</b>.</p>
-          <button type="button" class="btn btn-sm btn-outline-pf" id="newRequest"><i class="bi bi-plus"></i> Blank request</button>
+        <div id="emptyState" class="py-4">
+          <div class="text-center text-muted">
+            <i class="bi bi-send fs-1 text-success"></i>
+            <h6 class="mt-2" id="emptyTitle">Pick an API on the left</h6>
+            <p class="small mb-3" id="emptyText">Its method, URL and request payload fill in automatically. Change the values and press <b>Send</b>.</p>
+          </div>
+          <div class="row g-3 mx-auto" style="max-width:760px">
+            <div class="col-md-6"><div class="border rounded bg-white p-3 h-100">
+              <div class="fw-semibold small mb-2">Start</div>
+              <div class="d-grid gap-2">
+                <button type="button" class="btn btn-sm btn-pf text-start" id="emptyNewCol" data-for="collections" hidden><i class="bi bi-collection"></i> New collection</button>
+                <div class="small text-muted" data-for="collections" hidden>1. Create a collection &nbsp; 2. <i class="bi bi-plug"></i> adds synced APIs, <i class="bi bi-plus-lg"></i> adds a blank request &nbsp; 3. <i class="bi bi-play-circle"></i> runs them in order. Drag rows to reorder.</div>
+                <button type="button" class="btn btn-sm btn-outline-pf text-start" id="newRequest"><i class="bi bi-plus-lg"></i> Blank request</button>
+                {% if groups %}{% with g=groups.0 %}<a class="btn btn-sm btn-outline-pf text-start" href="{% url 'api_import' g.project.pk %}?env={{ g.env.pk }}"><i class="bi bi-upload"></i> Import APIs (Swagger / Scalar / file / cURL)</a>{% endwith %}{% endif %}
+                <a class="btn btn-sm btn-outline-pf text-start" href="{% url 'api_workflow_list' %}"><i class="bi bi-diagram-3"></i> Chain APIs in a workflow</a>
+              </div></div></div>
+            <div class="col-md-6"><div class="border rounded bg-white p-3 h-100">
+              <div class="fw-semibold small mb-2">Recently opened</div>
+              <div id="recentList" class="small text-muted">Nothing yet. The APIs you open show up here.</div>
+            </div></div>
+          </div>
+          <div class="small text-muted text-center mt-3"><kbd>Ctrl</kbd>+<kbd>Enter</kbd> send &nbsp;·&nbsp; <kbd>Ctrl</kbd>+<kbd>S</kbd> save &nbsp;·&nbsp; <kbd>/</kbd> search &nbsp;·&nbsp; double-click a divider to reset its size</div>
         </div>
 
         <div id="builder" hidden>
@@ -747,9 +788,11 @@
   // note shows when nothing is found. Clearing the box restores the tree.
   function filterTree(root, raw, rowSel, noteHost) {
     const terms = (raw || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const q = terms.length > 0;
+    const mf = rowSel === '.req' ? (window.__apiMethodFilter || '') : '';     // the GET / POST / ... chips
+    const q = terms.length > 0 || !!mf;
     const match = t => terms.every(w => (t || '').includes(w));
-    root.querySelectorAll(rowSel).forEach(r => { r.hidden = q && !match(r.dataset.text); });
+    const methodOk = r => !mf || ((r.querySelector('.m') || {}).textContent || '').trim() === mf;
+    root.querySelectorAll(rowSel).forEach(r => { r.hidden = q && !(match(r.dataset.text) && methodOk(r)); });
     root.querySelectorAll('details.grp, details.fold').forEach(d => {
       const any = [...d.querySelectorAll(rowSel)].some(r => !r.hidden);
       d.hidden = q && !any;
@@ -762,7 +805,7 @@
       let note = noteHost.querySelector(':scope > .search-empty');
       if (q && !anyVisible) {
         if (!note) { note = document.createElement('div'); note.className = 'search-empty text-center text-muted small p-4'; noteHost.appendChild(note); }
-        note.innerHTML = `<i class="bi bi-search d-block fs-4 mb-1"></i>No API matches “${raw.trim().replace(/[<>&]/g, '')}”.`;
+        note.innerHTML = `<i class="bi bi-search d-block fs-4 mb-1"></i>No API matches “${(raw.trim() || (rowSel === '.req' ? window.__apiMethodFilter || '' : '')).replace(/[<>&]/g, '')}”.`;
         note.hidden = false;
       } else if (note) { note.hidden = true; }
     }
@@ -777,6 +820,111 @@
     r.classList.add('active');
     load(r.dataset.item ? `item=${r.dataset.item}` : `case=${r.dataset.case}`);
   }));
+
+  // ---------- ease of use: method chips, expand / collapse, recent requests, keyboard shortcuts ----------
+  (function easeOfUse() {
+    const RECENT_KEY = 'bn.api.recent';
+    const readRecent = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch (e) { return []; } };
+    const writeRecent = list => { try { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 6))); } catch (e) {} };
+
+    // "Verify GET " starts almost every synced name, so the part that tells rows apart was cut off: hide that prefix
+    // visually (the text is still there for rename and search) and keep the full name in the tooltip
+    document.querySelectorAll('.side .tree .req .nm').forEach(nm => {
+      const m = nm.childNodes.length === 1 && nm.textContent.match(/^(Verify\s+(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+)(\S[\s\S]*)$/i);
+      if (!m) return;
+      const pre = document.createElement('span'); pre.className = 'nm-pre'; pre.textContent = m[1];
+      nm.textContent = ''; nm.append(pre, document.createTextNode(m[2]));
+    });
+
+    // each collection shows how its requests did the last time they were sent: ✓ = 2xx, ✗ = 4xx / 5xx / failed
+    document.querySelectorAll('details.col').forEach(d => {
+      const ok = d.querySelectorAll('.req .stat-2').length;
+      const bad = d.querySelectorAll('.req .stat-4, .req .stat-5, .req .stat-0').length;
+      const cnt = d.querySelector(':scope > summary .cnt');
+      if (!cnt || !(ok || bad)) return;
+      const s = document.createElement('span'); s.className = 'col-sum'; s.title = 'Last time sent: ' + ok + ' OK, ' + bad + ' failed';
+      s.innerHTML = (ok ? '<span class="text-success">✓' + ok + '</span> ' : '') + (bad ? '<span class="text-danger">✗' + bad + '</span>' : '');
+      cnt.after(s);
+    });
+
+    // the empty screen explains whichever list is open (APIs or Collections)
+    const API_TEXT = $('emptyText').innerHTML;
+    const syncEmpty = () => {
+      const col = !$('side-collections').hidden;
+      $('emptyTitle').textContent = col ? 'Pick a request from a collection' : 'Pick an API on the left';
+      $('emptyText').innerHTML = col ? 'A collection is your own ordered set of requests. Open one to edit it, or press <b>Run</b> to send them one after another.' : API_TEXT;
+      document.querySelectorAll('#emptyState [data-for]').forEach(el => { el.hidden = el.dataset.for !== (col ? 'collections' : 'apis'); });
+    };
+    document.querySelectorAll('[data-side]').forEach(b => b.addEventListener('click', syncEmpty));
+    syncEmpty();
+    $('emptyNewCol').addEventListener('click', () => { const i = document.querySelector('#side-collections input[name=name]'); if (i) { i.focus(); i.scrollIntoView({block: 'nearest'}); } });
+
+    // long names are cut off in the list: show the full name and path on hover
+    document.querySelectorAll('.side .tree .req').forEach(r => {
+      const nm = r.querySelector('.nm');
+      if (nm) r.title = nm.textContent.trim() + (r.title ? '\n' + r.title : '');
+    });
+
+    // GET / POST / PUT ... chips filter the list together with the search box
+    document.querySelectorAll('#methodChips .mchip').forEach(b => b.addEventListener('click', () => {
+      window.__apiMethodFilter = b.dataset.m;
+      document.querySelectorAll('#methodChips .mchip').forEach(x => {
+        const on = x === b;
+        x.classList.toggle('active', on); x.classList.toggle('btn-pf', on);
+        x.classList.toggle('btn-light', !on); x.classList.toggle('border', !on);
+      });
+      $('treeSearch').dispatchEvent(new Event('input'));
+    }));
+
+    // expand / collapse every folder of the visible list (clearing the search keeps this choice)
+    const setAll = open => {
+      const panel = $('side-collections').hidden ? $('side-apis') : $('side-collections');
+      panel.querySelectorAll('details').forEach(d => { d.open = open; d.dataset.open0 = open ? '1' : '0'; });
+    };
+    $('treeExpand').addEventListener('click', () => setAll(true));
+    $('treeCollapse').addEventListener('click', () => setAll(false));
+
+    // recently opened requests, shown on the empty screen
+    function renderRecent() {
+      const box = $('recentList'), list = readRecent();
+      if (!box || !list.length) return;
+      box.innerHTML = '';
+      list.forEach(it => {
+        const a = document.createElement('button');
+        a.type = 'button'; a.className = 'btn btn-sm btn-light border text-start d-flex gap-2 align-items-center w-100 mb-1';
+        const m = document.createElement('span'); m.className = 'm m-' + it.method; m.textContent = it.method;
+        const n = document.createElement('span'); n.className = 'text-truncate'; n.textContent = it.name;
+        a.append(m, n);
+        a.addEventListener('click', () => {
+          document.querySelectorAll('.side .tree .req.active').forEach(x => x.classList.remove('active'));
+          const row = document.querySelector('.side .tree .req[data-' + (it.key.startsWith('item=') ? 'item' : 'case') + '="' + it.key.split('=')[1] + '"]');
+          if (row) row.classList.add('active');
+          load(it.key);
+        });
+        box.appendChild(a);
+      });
+    }
+    document.querySelectorAll('.side .tree .req').forEach(r => r.addEventListener('click', () => {
+      const nm = r.querySelector('.nm'), m = r.querySelector('.m');
+      if (!nm || !m) return;
+      const key = r.dataset.item ? 'item=' + r.dataset.item : 'case=' + r.dataset.case;
+      writeRecent([{key, name: nm.textContent.trim(), method: m.textContent.trim()}].concat(readRecent().filter(x => x.key !== key)));
+      renderRecent();
+    }));
+    renderRecent();
+
+    // keyboard shortcuts
+    document.addEventListener('keydown', e => {
+      const mod = e.ctrlKey || e.metaKey, tag = (document.activeElement || {}).tagName || '';
+      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(tag) || (document.activeElement || {}).isContentEditable;
+      const builderOn = !$('builder').hidden;
+      if (mod && e.key === 'Enter' && builderOn) { e.preventDefault(); if (!e.repeat) $('sendBtn').click(); }
+      else if (mod && (e.key === 's' || e.key === 'S') && builderOn) { e.preventDefault(); $('saveBtn').click(); }
+      else if (e.key === '/' && !mod && !typing) { e.preventDefault(); $('treeSearch').focus(); }
+    });
+    $('sendBtn').title += ' (Ctrl+Enter)';
+    $('saveBtn').title = 'Save (Ctrl+S)';
+  })();
 
   // ---------- add APIs popup (picked order = order in the collection) ----------
   const apisModal = new bootstrap.Modal($('apisModal'));

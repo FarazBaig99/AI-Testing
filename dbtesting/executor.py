@@ -1,0 +1,152 @@
+"""Run SQL on a configured database. A connection is Read & Write by default; a connection set to "Read only" accepts
+SELECT statements only (guard + read-only session). Who may use which connection is a separate rights module.
+Passwords are read from the connection record only to open the connection; they are never put in results or logs."""
+import datetime
+import decimal
+import re
+import time
+import uuid
+
+from . import connect
+from .guard import NotReadOnly, check_readonly
+from .models import DB_TYPES
+
+MAX_ROWS = 500
+QUERY_TIMEOUT = 30
+PLSQL_START = re.compile(r'^\s*(begin|declare|create\s+(or\s+replace\s+)?(editionable\s+)?(procedure|function|package|'
+                         r'trigger|type))\b', re.I)
+QUERY_START = re.compile(r'^\s*[(]*\s*(select|with|show|explain|describe|desc|values|pragma\s+table_info)\b', re.I)
+
+
+class QueryError(Exception):
+    """A problem a tester can act on (never contains credentials)."""
+
+
+def is_query(sql):
+    return bool(QUERY_START.match(sql or ''))
+
+
+def open_conn(c, readonly=False):
+    """An open connection of DbConnection `c`. readonly=True also switches the session to read-only where the
+    database allows it."""
+    t = c.db_type
+    opts = c.options or {}
+    if t == 'sqlite':
+        import sqlite3
+        if not c.database:
+            raise QueryError('This SQLite connection has no file path.')
+        return sqlite3.connect(f'file:{c.database}?mode={"ro" if readonly else "rw"}', uri=True, timeout=QUERY_TIMEOUT)
+    if not DB_TYPES.get(t, {}).get('driver'):
+        raise QueryError(f'Running queries on {DB_TYPES.get(t, {}).get("label", t)} is not supported yet.')
+    conn = connect._open(t, c.host, c.port or DB_TYPES[t]['port'], c.database, c.username, c.password, opts)
+    cur = conn.cursor()
+    try:
+        if t == 'postgresql':
+            if readonly:
+                conn.read_only = True
+            cur.execute(f'SET statement_timeout = {QUERY_TIMEOUT * 1000}')
+        elif t in ('mysql', 'mariadb'):
+            if readonly:
+                cur.execute('SET SESSION TRANSACTION READ ONLY')
+            if t == 'mysql':
+                cur.execute(f'SET SESSION MAX_EXECUTION_TIME = {QUERY_TIMEOUT * 1000}')
+        elif t == 'oracle':
+            conn.call_timeout = QUERY_TIMEOUT * 1000
+            if readonly:
+                cur.execute('SET TRANSACTION READ ONLY')
+    except Exception:                       # a stricter setting is a bonus; the guard still applies
+        pass
+    return conn
+
+
+def open_readonly(c):
+    return open_conn(c, readonly=True)
+
+
+def jsonable(value):
+    """Cell value as something the page can show; 16-byte values (Oracle RAW(16), UUID) become UUID text."""
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        raw = bytes(value)
+        if len(raw) == 16:
+            return str(uuid.UUID(bytes=raw))
+        return '0x' + raw.hex() if len(raw) <= 64 else f'<{len(raw)} bytes>'
+    if isinstance(value, decimal.Decimal):
+        return int(value) if value == value.to_integral_value() else float(value)
+    if isinstance(value, (datetime.datetime, datetime.date, datetime.time)):
+        return value.isoformat(sep=' ') if isinstance(value, datetime.datetime) else value.isoformat()
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    if hasattr(value, 'read'):               # Oracle LOB
+        try:
+            return jsonable(value.read())
+        except Exception:
+            return '<LOB>'
+    return str(value)
+
+
+def prepare(c, sql):
+    """The statement to send: read-only connections only accept one SELECT; others run what was written
+    (a trailing ; is dropped except for PL/SQL blocks and stored program definitions)."""
+    if c.read_only:
+        return check_readonly(sql)
+    text = (sql or '').strip()
+    if not text:
+        raise NotReadOnly('Write a statement first.')
+    if PLSQL_START.match(text):
+        return text
+    return text.rstrip(';').rstrip()
+
+
+def run_sql(c, sql, limit=MAX_ROWS):
+    """Returns {columns, rows, truncated, ms, sql, rowcount, changed}. Raises QueryError / NotReadOnly.
+    A statement that returns no rows is committed and reports how many rows it changed."""
+    statement = prepare(c, sql)
+    started = time.time()
+    try:
+        conn = open_conn(c, readonly=c.read_only)
+    except QueryError:
+        raise
+    except ImportError:
+        raise QueryError(f'The Python driver for {c.type_label} is not installed on the server.')
+    except Exception as exc:
+        raise QueryError(f'Could not connect to "{c.name}": {_short(exc)}')
+    changed = False
+    try:
+        cur = conn.cursor()
+        try:
+            cur.execute(statement)
+            columns = [d[0] for d in (cur.description or [])]
+            fetched = cur.fetchmany(limit + 1) if columns else []
+            rowcount = cur.rowcount if not columns and cur.rowcount is not None and cur.rowcount >= 0 else 0
+            if not columns and not c.read_only:
+                conn.commit()
+                changed = True
+        except Exception as exc:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            raise QueryError(_short(exc))
+        truncated = len(fetched) > limit
+        rows = [[jsonable(v) for v in row] for row in fetched[:limit]]
+    finally:
+        try:
+            if not changed:
+                conn.rollback()
+        except Exception:
+            pass
+        conn.close()
+    return {'columns': columns, 'rows': rows, 'truncated': truncated, 'ms': int((time.time() - started) * 1000),
+            'sql': statement, 'rowcount': rowcount, 'changed': changed}
+
+
+run_select = run_sql          # older name, same function
+
+
+def _short(exc):
+    return f'{type(exc).__name__}: {str(exc)[:300]}'
+
+
+__all__ = ['run_sql', 'run_select', 'QueryError', 'NotReadOnly', 'jsonable', 'is_query']

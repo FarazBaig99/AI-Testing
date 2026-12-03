@@ -1,0 +1,202 @@
+{% extends "base.html" %}
+{% block title %}Query Manager{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<style>
+  .qm-wrap{display:grid;grid-template-columns:270px 1fr;gap:14px;align-items:start}
+  @media(max-width:900px){.qm-wrap{grid-template-columns:1fr}}
+  .qm-card{border:1px solid #e2e8f0;border-radius:8px;background:#fff;padding:8px 10px;margin-bottom:8px;cursor:pointer}
+  .qm-card.on{border-color:#198754;background:#ecfdf5}
+  .st{font-size:.66rem;border-radius:4px;padding:1px 6px;color:#fff;text-transform:uppercase;background:#64748b}
+  .st.running{background:#16a34a}.st.error{background:#dc2626}.st.starting{background:#d97706}
+  .act{border:1px solid #e2e8f0;border-radius:8px;background:#fff;margin-bottom:10px;overflow:hidden}
+  .act-h{background:#f8fafc;padding:7px 12px;display:flex;gap:10px;align-items:center;font-size:.85rem}
+  .api{font-size:.78rem;padding:3px 12px;border-top:1px dashed #e2e8f0;display:flex;gap:8px;align-items:center}
+  .sqlr{font-size:.78rem;padding:4px 12px;border-top:1px solid #f1f5f9;display:flex;gap:8px;align-items:center;cursor:pointer}
+  .sqlr:hover,.sqlr.on{background:#ecfdf5}
+  .op{font-size:.64rem;font-weight:700;border-radius:3px;padding:1px 5px;color:#fff;background:#2563eb;min-width:48px;text-align:center}
+  .op.INSERT,.op.UPDATE,.op.DELETE,.op.MERGE{background:#ea580c}.op.DDL{background:#7c3aed}
+  .sqlr code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#334155}
+  .chip{font-size:.72rem;background:#f1f5f9;border-radius:10px;padding:1px 8px}
+  .chip.bad{background:#fee2e2;color:#991b1b}
+  .detail{position:sticky;top:10px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;padding:12px;font-size:.82rem}
+  .detail pre{white-space:pre-wrap;word-break:break-word;background:#f8fafc;border-radius:6px;padding:8px;font-size:.78rem;margin:6px 0}
+  .find{border-left:4px solid #ea580c;background:#fff7ed;border-radius:6px;padding:6px 10px;font-size:.82rem;margin-bottom:6px}
+  .find.high{border-color:#dc2626;background:#fef2f2}
+</style>
+<div class="pf">
+  <div class="pf-head mb-3 d-flex flex-wrap align-items-center gap-3">
+    <div class="me-auto">
+      <div class="pf-eyebrow">Quality Engineering</div>
+      <h4 class="fw-bold mb-0"><i class="bi bi-activity text-success"></i> Query Manager</h4>
+      <small class="text-muted">Use the application in a browser; see the SQL that ran behind every action.</small>
+    </div>
+    {% if project %}
+    <form method="get" class="d-flex align-items-center gap-2">
+      <label class="small fw-semibold mb-0">Project</label>
+      <select name="project" class="form-select form-select-sm" onchange="this.form.submit()">
+        {% for p in projects %}<option value="{{ p.pk }}" {% if p.pk == project.pk %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+      </select>
+    </form>
+    {% endif %}
+  </div>
+  {% if not project %}
+    <div class="panel text-center text-muted py-5">Create a project first.</div>
+  {% else %}
+  {% include "dbtesting/_nav.html" with tab="manager" %}
+  <div id="banner"></div>
+  <div class="qm-wrap">
+    <div>
+      <div class="d-flex align-items-center mb-2"><h6 class="mb-0">Sessions</h6>
+        <button class="btn btn-sm btn-pf ms-auto" id="newSession"><i class="bi bi-plus-lg"></i> New session</button></div>
+      <div id="sessionList"></div>
+    </div>
+    <div id="main"></div>
+  </div>
+  {% endif %}
+</div>
+
+{% if project %}
+<script>
+window.QM = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url "db_manager_data" %}?project={{ project.pk }}', start: '{% url "db_manager_start" %}'};
+</script>
+{% verbatim %}
+<script>
+(function () {
+  const PROJECT = QM.project;
+  let S = {connections: [], sessions: [], playwright: true};
+  let cur = null, tl = null, selSql = null, timer = null;
+  const $ = s => document.querySelector(s);
+  function h(tag, attrs, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+      else if (v === true) e.setAttribute(k, ''); else if (v !== false && v != null) e.setAttribute(k, v);
+    }
+    kids.flat().forEach(c => { if (c != null) e.append(c.nodeType ? c : document.createTextNode(c)); });
+    return e;
+  }
+  async function api(url, body) {
+    const r = await fetch(url, body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': QM.csrf}, body: JSON.stringify(body)});
+    return r.json();
+  }
+  function toast(msg, bad) { const t = h('div', {style: 'position:fixed;right:20px;bottom:20px;z-index:90;color:#fff;padding:7px 12px;border-radius:6px;font-size:.82rem;background:' + (bad ? '#991b1b' : '#166534')}, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); }
+
+  function renderBanner() {
+    const b = $('#banner'); b.innerHTML = '';
+    if (!S.playwright) b.append(h('div', {class: 'alert alert-warning small'}, h('b', {}, 'Browser control is not installed. '), 'Run this once on the server: ', h('code', {}, 'pip install playwright'), '. It uses the Chrome or Edge already on this computer, so nothing else is downloaded. Then restart the server.'));
+  }
+  function renderList() {
+    const box = $('#sessionList'); box.innerHTML = '';
+    if (!S.sessions.length) box.append(h('div', {class: 'small text-muted'}, 'No sessions yet.'));
+    S.sessions.forEach(s => box.append(h('div', {class: 'qm-card' + (cur && cur.id === s.id ? ' on' : ''), onclick: () => open(s.id)},
+      h('div', {class: 'd-flex align-items-center gap-2'}, h('b', {class: 'small text-truncate'}, s.name), h('span', {class: 'st ms-auto ' + s.status}, s.status)),
+      h('div', {class: 'small text-muted'}, s.database + ' · ' + s.started), h('div', {class: 'small text-muted'}, s.events + ' events'))));
+  }
+
+  function setupForm() {
+    const root = $('#main'); root.innerHTML = '';
+    const f = {};
+    const inp = (k, ph, type) => (f[k] = h('input', {class: 'form-control form-control-sm', placeholder: ph || '', type: type || 'text', autocomplete: type === 'password' ? 'new-password' : 'off'}));
+    const db = (f.connection = h('select', {class: 'form-select form-select-sm', onchange: hint},
+      h('option', {value: 'all'}, 'All databases (' + S.connections.length + ')'),
+      S.connections.map(c => h('option', {value: c.id}, c.name + ' (' + c.type + ')' + (c.supported ? '' : ' - not supported')))));
+    const hintBox = h('div', {class: 'small text-muted mt-1'});
+    function hint() {
+      const c = S.connections.find(x => x.id === +db.value);
+      hintBox.textContent = c ? c.hint : 'Every database of this project that the Query Manager supports is watched together.';
+    }
+    const lab = (t, el, col) => h('div', {class: col || 'col-md-6'}, h('label', {class: 'form-label small fw-semibold'}, t), el);
+    root.append(h('div', {class: 'panel'},
+      h('h6', {}, 'New session'),
+      !S.connections.length ? h('div', {class: 'alert alert-warning small'}, 'Connect a database first (Studio → Databases).') : '',
+      h('div', {class: 'row g-2'},
+        lab('Database to watch *', h('div', {}, db, hintBox), 'col-md-6'),
+        lab('Application URL (the login page, if it has one) *', inp('url', 'https://qa-app.example.gov.pk/login'), 'col-md-6'),
+        lab('Slow query limit (ms)', Object.assign(inp('slow_ms', '1000', 'number'), {value: 1000}), 'col-md-3'),
+        lab('Session name (optional)', inp('name', 'Create GHA flow'), 'col-md-5')),
+      h('div', {class: 'small text-muted mt-2'}, 'A separate Chrome window opens on this computer with that URL. Log in there yourself, then use the application as normal: every query that runs behind your actions (tables, views, stored procedures...) appears here. Nothing appears for what the database does not run. Literal values in SQL are hidden.'),
+      h('button', {class: 'btn btn-pf mt-3', onclick: async () => {
+        const r = await api(QM.start, {project: PROJECT, connection: db.value, url: f.url.value, slow_ms: f.slow_ms.value, name: f.name.value});
+        if (!r.ok) { toast(r.error || 'Could not start.', true); return; }
+        await reloadData(); open(r.session.id);
+      }}, h('i', {class: 'bi bi-play-fill'}), ' Start session')));
+    hint();
+  }
+
+  async function open(id) {
+    cur = S.sessions.find(s => s.id === id) || {id}; selSql = null; renderList();
+    clearTimeout(timer); await refresh();
+  }
+  async function refresh() {
+    if (!cur) return;
+    const r = await api('/database-testing/manager/' + cur.id + '/timeline/'); if (!r.ok) return;
+    cur = r.session; tl = r.timeline; renderSession();
+    const i = S.sessions.findIndex(s => s.id === cur.id); if (i >= 0) { S.sessions[i] = cur; renderList(); }
+    if (cur.status === 'running' || cur.status === 'starting') timer = setTimeout(refresh, 2000);
+  }
+
+  function renderSession() {
+    const root = $('#main'); const keepScroll = window.scrollY; root.innerHTML = '';
+    const live = cur.status === 'running' || cur.status === 'starting';
+    root.append(h('div', {class: 'panel mb-3'},
+      h('div', {class: 'd-flex align-items-center gap-2 flex-wrap'}, h('b', {}, cur.name), h('span', {class: 'st ' + cur.status}, cur.status),
+        h('span', {class: 'small text-muted'}, cur.database + ' · ' + cur.url),
+        h('span', {class: 'ms-auto d-flex gap-2'},
+          live ? h('button', {class: 'btn btn-sm btn-outline-danger', onclick: async () => { await api('/database-testing/manager/' + cur.id + '/stop/', {}); toast('Stopping...'); setTimeout(refresh, 1500); }}, h('i', {class: 'bi bi-stop-fill'}), ' Stop') : '',
+          h('button', {class: 'btn btn-sm btn-light border text-danger', onclick: async () => { if (!confirm('Delete this session and its events?')) return; await api('/database-testing/manager/' + cur.id + '/delete/', {}); cur = null; await reloadData(); setupForm(); }}, h('i', {class: 'bi bi-trash'})))),
+      live ? h('div', {class: 'small text-success mt-1'}, h('i', {class: 'bi bi-record-circle'}), ' Recording. Log in and use the application in the Chrome window that opened; this page updates every 2 seconds.') : '',
+      cur.error && !tl.info.some(i => i.fix) ? h('div', {class: 'alert alert-danger small mt-2 mb-0'}, cur.error) : '',
+      tl.info.map(i => h('div', {class: 'small text-muted'}, i.at + ' · ' + i.text,
+        i.fix ? h('div', {class: 'd-flex align-items-start gap-2 mt-1'},
+          h('pre', {class: 'flex-grow-1 mb-0 p-2 bg-light border rounded text-dark', style: 'white-space:pre-wrap;font-size:.78rem'}, i.fix),
+          h('button', {class: 'btn btn-sm btn-light border', title: 'Copy', onclick: async (ev) => {
+            const b = ev.currentTarget;
+            try { await navigator.clipboard.writeText(i.fix); } catch (e) { const t = h('textarea', {}, i.fix); document.body.append(t); t.select(); document.execCommand('copy'); t.remove(); }
+            b.innerHTML = '<i class="bi bi-check2"></i> Copied'; setTimeout(() => { b.innerHTML = '<i class="bi bi-clipboard"></i> Copy'; }, 1500);
+          }}, h('i', {class: 'bi bi-clipboard'}), ' Copy')) : ''))));
+    const t = tl.totals;
+    root.append(h('div', {class: 'd-flex gap-2 flex-wrap mb-3'},
+      h('span', {class: 'chip'}, t.actions + ' UI actions'), h('span', {class: 'chip'}, t.queries + ' queries'), h('span', {class: 'chip'}, t.writes + ' writes'),
+      h('span', {class: 'chip'}, t.ms + ' ms in SQL'), h('span', {class: 'chip' + (tl.findings.length ? ' bad' : '')}, tl.findings.length + ' finding(s)')));
+    if (tl.findings.length) {
+      const box = h('div', {class: 'mb-3'}, h('h6', {}, h('i', {class: 'bi bi-stars text-primary'}), ' Analysis'));
+      tl.findings.forEach(f => box.append(h('div', {class: 'find ' + f.severity}, h('b', {}, f.action + ': '), f.text)));
+      root.append(box);
+    }
+    const cols = h('div', {class: 'row g-3'});
+    const left = h('div', {class: 'col-lg-8'}), right = h('div', {class: 'col-lg-4'});
+    if (!tl.actions.length) left.append(h('div', {class: 'panel text-center text-muted py-4'}, live ? 'Waiting for the first action...' : 'No events were recorded.'));
+    tl.actions.forEach(a => {
+      const sum = a.summary;
+      const card = h('div', {class: 'act'}, h('div', {class: 'act-h'}, h('i', {class: 'bi bi-cursor text-success'}), h('b', {}, a.label), h('span', {class: 'text-muted ms-auto small'}, a.at),
+        h('span', {class: 'chip'}, sum.queries + ' SQL · ' + sum.ms + ' ms')));
+      a.api.forEach(x => card.append(h('div', {class: 'api'}, h('span', {class: 'chip'}, 'API'), h('b', {}, x.method), h('span', {class: 'text-truncate'}, x.url),
+        h('span', {class: 'ms-auto ' + (x.status >= 400 ? 'text-danger' : 'text-success')}, x.status), h('span', {class: 'text-muted'}, x.ms + ' ms'))));
+      a.sql.forEach(q => card.append(h('div', {class: 'sqlr' + (selSql && selSql.id === q.id ? ' on' : ''), onclick: () => { selSql = q; renderSession(); }},
+        h('span', {class: 'op ' + q.op}, q.op), q.database && cur.database === 'All databases' ? h('span', {class: 'chip'}, q.database) : '', h('code', {title: q.sql}, q.sql), q.executions > 1 ? h('span', {class: 'chip'}, '×' + q.executions) : '',
+        h('span', {class: 'text-muted text-nowrap' + (q.ms >= (cur.slow_ms || 1e12) ? ' text-danger' : '')}, q.ms + ' ms'))));
+      if (!a.api.length && !a.sql.length) card.append(h('div', {class: 'api text-muted'}, 'No API call or SQL seen after this action.'));
+      left.append(card);
+    });
+    if (selSql) {
+      const q = selSql, how = {individual: 'one statement', delta: 'counters moved by ' + q.executions + ' execution(s) between two polls (aggregated)', sample: 'seen running at that moment (a sample)'}[q.precision] || q.precision;
+      right.append(h('div', {class: 'detail'}, h('div', {class: 'd-flex align-items-center gap-2'}, h('span', {class: 'op ' + q.op}, q.op), h('b', {}, q.tables.join(', ') || 'no table found')),
+        h('pre', {}, q.sql),
+        h('div', {}, 'Executions: ', h('b', {}, q.executions)), h('div', {}, 'Time each: ', h('b', {}, q.ms + ' ms')), q.rows !== null ? h('div', {}, 'Rows: ', h('b', {}, q.rows)) : '',
+        q.database ? h('div', {}, 'Database: ', h('b', {}, q.database)) : '', q.schema ? h('div', {}, 'DB user/schema: ', h('b', {}, q.schema)) : '', h('div', {}, 'Seen at: ', h('b', {}, q.at)),
+        h('div', {class: 'text-muted mt-2'}, 'Source: ' + q.source + ' (' + how + ').'),
+        h('div', {class: 'text-muted'}, 'Linked to the UI action by time, so the link is probable, not guaranteed. Literal values are hidden.')));
+    } else right.append(h('div', {class: 'small text-muted'}, 'Click a SQL line to see its details.'));
+    cols.append(left, right); root.append(cols);
+    window.scrollTo(0, keepScroll);
+  }
+
+  async function reloadData() { const d = await api(QM.data); if (d.ok) { S = d; renderBanner(); renderList(); } }
+  $('#newSession').addEventListener('click', () => { cur = null; clearTimeout(timer); renderList(); setupForm(); });
+  reloadData().then(() => { if (S.sessions.length) open(S.sessions[0].id); else setupForm(); });
+})();
+</script>
+{% endverbatim %}
+{% endif %}
+{% endblock %}

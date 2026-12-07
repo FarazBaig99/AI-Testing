@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}Security - Overview{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<style>
+  .tile{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;height:100%}
+  .tile small{color:#64748b;font-size:.68rem;text-transform:uppercase;letter-spacing:.05em;font-weight:600}
+  .tile .v{font-size:1.4rem;font-weight:700;display:block;line-height:1.25}.tile .v.na{font-size:.95rem;color:#94a3b8;font-weight:600}
+  .tile .s{font-size:.72rem;color:#64748b}
+  .hb{display:grid;grid-template-columns:150px 1fr 34px;gap:8px;align-items:center;font-size:.8rem;margin-bottom:4px}
+  .hb i{display:block;height:12px;border-radius:6px;background:#3b82f6}
+  .lv{display:inline-block;padding:1px 10px;border-radius:10px;font-size:.72rem;font-weight:700;color:#fff;background:#94a3b8}
+  .lv.Critical{background:#991b1b}.lv.High{background:#dc2626}.lv.Medium{background:#d97706}.lv.Low{background:#16a34a}.lv.Info{background:#64748b}
+  .rt td,.rt th{font-size:.82rem;vertical-align:middle}.na{color:#94a3b8}
+</style>
+<div class="pf">
+  {% include "securitytesting/_head.html" with subtitle="Where the application stands: what was found, what is open, what is overdue." %}
+  {% if not project %}
+    <div class="panel text-center text-muted py-5">Create a project first.</div>
+  {% else %}
+  {% include "securitytesting/_nav.html" %}
+
+  {% if not total %}
+  <div class="alert alert-info small"><i class="bi bi-info-circle"></i> <b>No security finding is recorded for this project yet.</b>
+    Define the <a href="{% url 'sec_entity' 'requirements' %}?project={{ project.pk }}">requirements</a>, the authorized
+    <a href="{% url 'sec_entity' 'targets' %}?project={{ project.pk }}">targets</a> and a <a href="{% url 'sec_entity' 'plans' %}?project={{ project.pk }}">test plan</a>,
+    then record what testing finds in <a href="{% url 'sec_findings' %}?project={{ project.pk }}">Vulnerability Management</a>. Until then everything below says
+    <b>Not available</b> or <b>Not assessed</b>, never a good score.</div>
+  {% endif %}
+
+  <div class="row g-2 mb-3">
+    <div class="col-6 col-md-3 col-lg"><div class="tile"><small>Total findings</small><span class="v">{{ total }}</span><span class="s">all recorded</span></div></div>
+    <div class="col-6 col-md-3 col-lg"><div class="tile"><small>Critical</small><span class="v">{{ sev.Critical }}</span></div></div>
+    <div class="col-6 col-md-3 col-lg"><div class="tile"><small>High</small><span class="v">{{ sev.High }}</span></div></div>
+    <div class="col-6 col-md-3 col-lg"><div class="tile"><small>Medium</small><span class="v">{{ sev.Medium }}</span></div></div>
+    <div class="col-6 col-md-3 col-lg"><div class="tile"><small>Low</small><span class="v">{{ sev.Low }}</span></div></div>
+  </div>
+  <div class="row g-2 mb-3">
+    <div class="col-6 col-md-3 col-lg"><div class="tile"><small>Open</small><span class="v">{{ open }}</span></div></div>
+    <div class="col-6 col-md-3 col-lg"><div class="tile"><small>Fixed</small><span class="v">{{ fixed }}</span></div></div>
+    <div class="col-6 col-md-3 col-lg"><div class="tile"><small>Accepted risks</small><span class="v">{{ accepted }}</span></div></div>
+    <div class="col-6 col-md-3 col-lg"><div class="tile"><small>False positives</small><span class="v">{{ false_positive }}</span></div></div>
+    <div class="col-6 col-md-3 col-lg"><div class="tile"><small>Overdue</small><span class="v" {% if overdue %}style="color:#dc2626"{% endif %}>{{ overdue }}</span><span class="s">open and past due date</span></div></div>
+  </div>
+  <div class="row g-2 mb-3">
+    <div class="col-6 col-md-3"><div class="tile"><small>Open risk points</small>{% if rated_open %}<span class="v">{{ risk_points }}</span><span class="s">sum of risk scores of open findings{% if unrated %}; {{ unrated }} open finding(s) not rated yet{% endif %}</span>{% else %}<span class="v na">Not available</span><span class="s">{% if open %}{{ unrated }} open finding(s) not rated yet{% else %}nothing open{% endif %}</span>{% endif %}</div></div>
+    <div class="col-6 col-md-3"><div class="tile"><small>Latest security scan</small>{% if latest_scan %}<span class="v" style="font-size:1rem"><a href="{% url 'sec_scan' latest_scan.pk %}">{{ latest_scan.finished_at|date:"d M Y H:i" }}</a></span><span class="s">{{ latest_scan.kind_name }}: {{ latest_scan.counts.pass }} passed, {{ latest_scan.counts.fail }} failed, {{ latest_scan.counts.notrun }} not run</span>{% else %}<span class="v na">Not available</span><span class="s">No scan has been run yet</span>{% endif %}</div></div>
+    <div class="col-6 col-md-3"><div class="tile"><small>Security test coverage</small><span class="v na">Not available</span><span class="s">Needs executed security tests</span></div></div>
+    <div class="col-6 col-md-3"><div class="tile"><small>Security score</small><span class="v na">Not available</span><span class="s">No single percentage is shown: see how risk is calculated below</span></div></div>
+  </div>
+
+  <div class="row g-3 mb-3">
+    <div class="col-lg-6"><div class="panel"><div class="fw-semibold small mb-2">Security posture by area</div>
+      <table class="table table-sm mb-0 rt"><tbody>
+      {% for a in posture %}<tr><td>{{ a.name }}</td><td>{% if a.level %}<span class="lv {{ a.level }}">{{ a.level }}</span>{% else %}<span class="lv">Not assessed</span>{% endif %}</td><td class="text-muted">{{ a.note }}</td></tr>{% endfor %}
+      </tbody></table>
+      <div class="small text-muted mt-2">The level is the highest business risk among the area's open findings. An area with nothing recorded is "Not assessed", never "Low".</div></div></div>
+    <div class="col-lg-6"><div class="panel"><div class="fw-semibold small mb-2">Open findings by environment</div>
+      <table class="table table-sm mb-0 rt"><thead><tr><th>Environment</th><th>Open</th><th>Crit</th><th>High</th><th>Med</th><th>Low</th><th>Info</th></tr></thead><tbody>
+      {% for e in envs %}<tr><td>{{ e.name }}</td><td>{{ e.open }}</td><td>{{ e.Critical }}</td><td>{{ e.High }}</td><td>{{ e.Medium }}</td><td>{{ e.Low }}</td><td>{{ e.Info }}</td></tr>{% endfor %}
+      </tbody></table></div></div>
+  </div>
+
+  <div class="row g-3 mb-3">
+    <div class="col-lg-4"><div class="panel"><div class="fw-semibold small mb-2">Open by severity</div>
+      {% for b in sev_bars %}<div class="hb"><span>{{ b.label }}</span><span><i style="width:{{ b.pct }}%"></i></span><b>{{ b.count }}</b></div>{% endfor %}</div></div>
+    <div class="col-lg-4"><div class="panel"><div class="fw-semibold small mb-2">Open by area</div>
+      {% for b in area_bars %}<div class="hb"><span>{{ b.label }}</span><span><i style="width:{{ b.pct }}%"></i></span><b>{{ b.count }}</b></div>{% endfor %}</div></div>
+    <div class="col-lg-4"><div class="panel"><div class="fw-semibold small mb-2">All findings by status</div>
+      {% for b in status_bars %}<div class="hb"><span>{{ b.label }}</span><span><i style="width:{{ b.pct }}%"></i></span><b>{{ b.count }}</b></div>{% endfor %}</div></div>
+  </div>
+
+  <div class="row g-3 mb-3">
+    <div class="col-lg-6"><div class="panel"><div class="fw-semibold small mb-2">Open by OWASP category</div>
+      {% for b in owasp_bars %}<div class="hb" style="grid-template-columns:230px 1fr 34px"><span>{{ b.label }}</span><span><i style="width:{{ b.pct }}%"></i></span><b>{{ b.count }}</b></div>{% endfor %}
+      {% if owasp_missing %}<div class="small text-muted mt-1">{{ owasp_missing }} open finding(s) have no OWASP category yet.</div>{% endif %}</div></div>
+    <div class="col-lg-6"><div class="panel"><div class="fw-semibold small mb-2">Last 8 weeks</div>
+      <table class="table table-sm mb-0 rt"><thead><tr><th>Week of</th><th>New</th><th>Fixed</th><th>Reopened</th></tr></thead><tbody>
+      {% for w in trend %}<tr><td>{{ w.week|date:"d M" }}</td><td>{{ w.new }}</td><td>{{ w.resolved }}</td><td>{{ w.reopened }}</td></tr>{% endfor %}
+      </tbody></table></div></div>
+  </div>
+
+  <div class="panel small text-muted"><b>How risk is calculated.</b> {{ method }}
+    You can change the weights, bands and remediation days in <a href="{% url 'sec_config' %}?project={{ project.pk }}">Risk Settings</a>.
+    Setup so far: {{ requirements }} requirement(s), {{ plans }} test plan(s), {{ authorized_targets }} of {{ targets }} target(s) authorized.</div>
+  {% endif %}
+</div>
+{% endblock %}

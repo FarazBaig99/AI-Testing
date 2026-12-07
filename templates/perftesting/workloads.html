@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}Performance - Workload Models{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<style>
+  .wl{border:1px solid #e2e8f0;border-radius:8px;background:#fff;padding:12px 14px;margin-bottom:10px}
+  .bar{display:flex;height:14px;border-radius:7px;overflow:hidden;background:#e2e8f0}
+  .bar span{display:block;height:100%}
+  .mixrow{display:grid;grid-template-columns:1.3fr 80px 1.6fr auto;gap:6px;margin-bottom:6px}
+  .chip{display:inline-block;background:#f1f5f9;border-radius:10px;padding:1px 9px;font-size:.74rem;margin-right:4px}
+</style>
+<div class="pf">
+  {% include "perftesting/_head.html" with subtitle="How real users use the application: how many, doing what, how fast, for how long." %}
+  {% if not project %}
+    <div class="panel text-center text-muted py-5">Create a project first.</div>
+  {% else %}
+  {% include "perftesting/_nav.html" %}
+  <div class="small text-muted mb-3">
+    A workload model describes the traffic a test should create. The numbers below are <b>your inputs</b>, taken from the expected real traffic
+    (not suggestions). The traffic mix must add up to 100%.
+  </div>
+
+  <form method="post" action="{% url 'perf_workload_save' %}" class="panel mb-3" id="wForm">
+    {% csrf_token %}<input type="hidden" name="project" value="{{ project.pk }}"><input type="hidden" name="id" id="wId">
+    <h6 id="wTitle" class="mb-2">New workload model</h6>
+    <div class="row g-2">
+      <div class="col-md-4"><label class="form-label small mb-0">Name</label><input name="name" id="wName" class="form-control form-control-sm" required maxlength="150" placeholder="ACS peak hour"></div>
+      <div class="col-md-5"><label class="form-label small mb-0">Description</label><input name="description" id="wDesc" class="form-control form-control-sm" maxlength="500"></div>
+      <div class="col-md-3"><label class="form-label small mb-0">Environment</label>
+        <select name="environment" id="wEnv" class="form-select form-select-sm"><option value="">Choose when running</option>{% for e in environments %}<option value="{{ e.pk }}">{{ e.name }}</option>{% endfor %}</select></div>
+      <div class="col-md-3"><label class="form-label small mb-0">Model</label>
+        <select name="model_type" id="wType" class="form-select form-select-sm">{% for k, l in model_types %}<option value="{{ k }}">{{ l }}</option>{% endfor %}</select></div>
+      <div class="col-6 col-md-2" id="wUsersBox"><label class="form-label small mb-0">Virtual users</label><input name="users" id="wUsers" type="number" min="1" class="form-control form-control-sm"></div>
+      <div class="col-6 col-md-2" id="wRateBox" style="display:none"><label class="form-label small mb-0">Requests / second</label><input name="arrival_rps" id="wRate" type="number" step="any" min="0.1" class="form-control form-control-sm"></div>
+      <div class="col-6 col-md-3"><label class="form-label small mb-0">Load pattern</label>
+        <select name="pattern" id="wPattern" class="form-select form-select-sm">{% for k, l in patterns %}<option value="{{ k }}" {% if k == 'gradual' %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+      <div class="col-4 col-md-2"><label class="form-label small mb-0">Ramp-up (min)</label><input name="ramp_up_min" id="wUp" type="number" min="0" value="5" class="form-control form-control-sm"></div>
+      <div class="col-4 col-md-2"><label class="form-label small mb-0">Steady (min)</label><input name="steady_min" id="wSteady" type="number" min="1" value="20" class="form-control form-control-sm"></div>
+      <div class="col-4 col-md-2"><label class="form-label small mb-0">Ramp-down (min)</label><input name="ramp_down_min" id="wDown" type="number" min="0" value="5" class="form-control form-control-sm"></div>
+      <div class="col-4 col-md-2"><label class="form-label small mb-0">Think time min (s)</label><input name="think_min_s" id="wTmin" type="number" step="any" min="0" value="2" class="form-control form-control-sm"></div>
+      <div class="col-4 col-md-2"><label class="form-label small mb-0">Think time max (s)</label><input name="think_max_s" id="wTmax" type="number" step="any" min="0" value="5" class="form-control form-control-sm"></div>
+      <div class="col-4 col-md-2"><label class="form-label small mb-0">Pacing (s, optional)</label><input name="pacing_s" id="wPace" type="number" step="any" min="0" class="form-control form-control-sm"></div>
+    </div>
+    <div class="mt-3">
+      <div class="d-flex align-items-center mb-1"><label class="form-label small fw-semibold mb-0">Traffic mix: what users do</label>
+        <span class="ms-auto small" id="mixSum"></span></div>
+      <div id="mixRows"></div>
+      <button type="button" class="btn btn-sm btn-outline-pf" id="mixAdd">+ Add activity</button>
+    </div>
+    <div class="mt-3 d-flex gap-2">
+      <button class="btn btn-sm btn-pf"><i class="bi bi-floppy"></i> Save workload model</button>
+      <button type="button" class="btn btn-sm btn-light border" id="wReset" style="display:none">Cancel edit</button>
+    </div>
+  </form>
+
+  {% for w in workloads %}
+  <div class="wl">
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+      <b>{{ w.name }}</b><span class="text-muted small">v{{ w.version }}</span>
+      <span class="chip">{{ w.size_label }}</span><span class="chip">{{ w.pattern_name }}</span>
+      <span class="chip">{{ w.ramp_up_min }} + {{ w.steady_min }} + {{ w.ramp_down_min }} min</span>
+      <span class="chip">think {{ w.think_min_s|floatformat:"-1" }}-{{ w.think_max_s|floatformat:"-1" }} s</span>
+      {% if w.environment %}<span class="chip">{{ w.environment.name }}</span>{% endif %}
+      <span class="ms-auto">
+        <button type="button" class="btn btn-sm btn-light border w-edit" data-w='{{ w.json_payload }}'><i class="bi bi-pencil"></i></button>
+        <form method="post" action="{% url 'perf_workload_delete' w.pk %}" class="d-inline" onsubmit="return confirm('Delete this workload model?')">{% csrf_token %}<button class="btn btn-sm btn-light border text-danger"><i class="bi bi-trash"></i></button></form>
+      </span>
+    </div>
+    {% if w.description %}<div class="small text-muted">{{ w.description }}</div>{% endif %}
+    <div class="bar my-2">{% for m in w.mix %}<span style="width:{{ m.percent }}%;background:hsl({{ forloop.counter0 }}0 60% 50%)" title="{{ m.name }} {{ m.percent }}%"></span>{% endfor %}</div>
+    <div class="small">{% for m in w.mix %}<span class="chip">{{ m.name }} <b>{{ m.percent|floatformat:"-1" }}%</b>{% if m.transaction %} &middot; {{ m.transaction }}{% endif %}</span>{% endfor %}</div>
+  </div>
+  {% empty %}
+  <div class="panel text-center text-muted py-4">No workload model yet. Describe the expected traffic above, for example 40% login/dashboard, 25% search, 15% create/update, 10% manage, 10% reports.</div>
+  {% endfor %}
+  {% endif %}
+</div>
+<script>
+(function () {
+  const $ = id => document.getElementById(id); if (!$('wForm')) return;
+  function mixRow(m) {
+    m = m || {name: '', percent: '', transaction: ''};
+    const mk = (n, ph, v, t) => { const i = document.createElement('input'); i.name = n; i.placeholder = ph; i.value = v; i.className = 'form-control form-control-sm'; if (t) { i.type = 'number'; i.step = 'any'; i.min = '0.1'; i.max = '100'; } i.addEventListener('input', sum); return i; };
+    const row = document.createElement('div'); row.className = 'mixrow';
+    const del = document.createElement('button'); del.type = 'button'; del.className = 'btn btn-sm btn-light border text-danger'; del.textContent = '×';
+    del.addEventListener('click', () => { row.remove(); sum(); });
+    row.append(mk('mix_name', 'Activity (Search GHA)', m.name), mk('mix_percent', '%', m.percent, true), mk('mix_transaction', 'API / transaction (optional)', m.transaction || ''), del);
+    $('mixRows').append(row); sum();
+  }
+  function sum() {
+    const total = [...document.querySelectorAll('[name=mix_percent]')].reduce((a, i) => a + (parseFloat(i.value) || 0), 0);
+    const el = $('mixSum'); el.textContent = 'Total ' + Math.round(total * 100) / 100 + '%'; el.className = 'ms-auto small ' + (Math.abs(total - 100) < 0.01 ? 'text-success' : 'text-danger');
+  }
+  function type() { const a = $('wType').value === 'arrival'; $('wUsersBox').style.display = a ? 'none' : ''; $('wRateBox').style.display = a ? '' : 'none'; }
+  $('wType').addEventListener('change', type); $('mixAdd').addEventListener('click', () => mixRow());
+  function reset() { $('wForm').reset(); $('wId').value = ''; $('mixRows').innerHTML = ''; mixRow(); mixRow(); $('wTitle').textContent = 'New workload model'; $('wReset').style.display = 'none'; type(); }
+  $('wReset').addEventListener('click', reset);
+  document.querySelectorAll('.w-edit').forEach(b => b.addEventListener('click', () => {
+    const w = JSON.parse(b.dataset.w);
+    $('wId').value = w.id; $('wName').value = w.name; $('wDesc').value = w.description; $('wEnv').value = w.environment || ''; $('wType').value = w.model_type;
+    $('wUsers').value = w.users || ''; $('wRate').value = w.arrival_rps || ''; $('wPattern').value = w.pattern; $('wUp').value = w.ramp_up_min; $('wSteady').value = w.steady_min;
+    $('wDown').value = w.ramp_down_min; $('wTmin').value = w.think_min_s; $('wTmax').value = w.think_max_s; $('wPace').value = w.pacing_s || '';
+    $('mixRows').innerHTML = ''; w.mix.forEach(mixRow); type();
+    $('wTitle').textContent = 'Edit workload model'; $('wReset').style.display = ''; $('wForm').scrollIntoView({behavior: 'smooth'});
+  }));
+  reset();
+})();
+</script>
+{% endblock %}

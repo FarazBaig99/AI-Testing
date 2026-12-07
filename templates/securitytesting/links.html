@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Security - Broken Links{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<div class="pf">
+  {% include "securitytesting/_head.html" with subtitle="Log in to a web application, open every page and list each link that fails." %}
+  {% if not project %}
+    <div class="panel text-center text-muted py-5">Create a project first.</div>
+  {% else %}
+  {% include "securitytesting/_nav.html" %}
+  <form method="post" action="{% url 'sec_link_start' %}" class="panel mb-3" autocomplete="off">
+    {% csrf_token %}<input type="hidden" name="project" value="{{ project.pk }}">
+    <div class="fw-semibold small mb-2">Check a website</div>
+    <div class="row g-2">
+      <div class="col-lg-6"><label class="small fw-semibold">Website address</label>
+        <input name="start_url" class="form-control form-control-sm" placeholder="https://app.example.com/" required list="webTargets">
+        <datalist id="webTargets">{% for t in targets %}<option value="{{ t.location }}">{{ t.name }}</option>{% endfor %}</datalist></div>
+      <div class="col-lg-6"><label class="small fw-semibold">Login page <span class="text-muted fw-normal">(only if the address above does not show the login form)</span></label>
+        <input name="login_url" class="form-control form-control-sm" placeholder="https://app.example.com/login/"></div>
+      <div class="col-lg-3"><label class="small fw-semibold">User name</label>
+        <input name="username" class="form-control form-control-sm" autocomplete="off"></div>
+      <div class="col-lg-3"><label class="small fw-semibold">Password</label>
+        <input name="password" type="password" class="form-control form-control-sm" autocomplete="new-password"></div>
+      <div class="col-lg-2"><label class="small fw-semibold">Max pages</label>
+        <input name="max_pages" type="number" min="1" max="1000" value="200" class="form-control form-control-sm"></div>
+      <div class="col-lg-4 small pt-4">
+        <label class="d-block"><input type="checkbox" name="external"> also check links to other websites</label>
+        <label class="d-block"><input type="checkbox" name="insecure"> ignore certificate errors (internal sites)</label></div>
+    </div>
+    <div class="mt-2 small"><label><input type="checkbox" name="permission"> I am allowed to check this website.</label></div>
+    <div class="small text-muted mt-1">
+      Leave user name and password empty to check the public pages only. The password is used for the login request and is
+      <b>not saved</b>. The checker only opens pages (it never submits forms) and skips addresses that look like logout or delete.
+      Pages the logged-in user is not allowed to open will show as errors, which is a true result for that user.
+    </div>
+    <button class="btn btn-sm btn-pf mt-2"><i class="bi bi-play-fill"></i> Start check</button>
+  </form>
+
+  <div class="panel p-0">
+    <div class="px-3 pt-2 fw-semibold small">Earlier checks</div>
+    <table class="table table-sm mb-0 small">
+      <thead><tr><th>Started</th><th>Website</th><th>User</th><th>Status</th><th>Pages</th><th>Links</th><th>Broken</th></tr></thead>
+      <tbody>
+      {% for s in scans %}<tr>
+        <td class="text-nowrap"><a href="{% url 'sec_link_scan' s.pk %}">{{ s.started_at|date:"d M Y H:i" }}</a></td>
+        <td>{{ s.start_url }}</td><td>{{ s.username|default:"(not logged in)" }}</td>
+        <td>{{ s.status }}</td><td>{{ s.pages }}</td><td>{{ s.links }}</td>
+        <td>{% if s.status == 'Failed' %}-{% elif s.broken %}<b style="color:#dc2626">{{ s.broken }}</b>{% else %}{{ s.broken }}{% endif %}</td></tr>
+      {% empty %}<tr><td colspan="7" class="text-muted p-3">No link check has been run for this project.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

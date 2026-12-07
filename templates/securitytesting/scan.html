@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Security - Scan result{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<style>
+  .rt td,.rt th{font-size:.82rem;vertical-align:top}
+  .res{display:inline-block;min-width:58px;text-align:center;padding:1px 8px;border-radius:10px;font-size:.72rem;font-weight:700;color:#fff;background:#64748b}
+  .res.pass{background:#16a34a}.res.fail{background:#dc2626}.res.not-run{background:#d97706}.res.info{background:#0ea5e9}
+  .lv{display:inline-block;padding:1px 10px;border-radius:10px;font-size:.72rem;font-weight:700;color:#fff;background:#94a3b8}
+  .lv.Critical{background:#991b1b}.lv.High{background:#dc2626}.lv.Medium{background:#d97706}.lv.Low{background:#16a34a}.lv.Info{background:#64748b}
+</style>
+<div class="pf">
+  {% include "securitytesting/_head.html" with subtitle="What the scan really checked and what it found." %}
+  {% include "securitytesting/_nav.html" %}
+  <div class="panel mb-3">
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <a href="{% url 'sec_scanners' %}?project={{ project.pk }}" class="btn btn-sm btn-light border"><i class="bi bi-arrow-left"></i></a>
+      <h6 class="mb-0">{{ scan.kind_name }}: {{ scan.location }}</h6>
+      <span class="badge bg-{% if scan.status == 'Completed' %}success{% elif scan.running %}primary{% elif scan.status == 'Failed' %}danger{% else %}secondary{% endif %}">{{ scan.status }}</span>
+      <span class="ms-auto">
+        {% if scan.running %}<form method="post" action="{% url 'sec_scan_stop' scan.pk %}">{% csrf_token %}<button class="btn btn-sm btn-outline-danger">Stop</button></form>
+        {% else %}<form method="post" action="{% url 'sec_scan_delete' scan.pk %}" onsubmit="return confirm('Delete this scan result? Its findings stay.')">{% csrf_token %}<button class="btn btn-sm btn-light border text-danger"><i class="bi bi-trash"></i></button></form>{% endif %}
+      </span>
+    </div>
+    <div class="small text-muted mt-1">Started {{ scan.started_at|date:"d M Y H:i" }}{% if scan.finished_at %}, finished {{ scan.finished_at|date:"H:i" }}{% endif %} &middot; target: {{ scan.target.name|default:"-" }} &middot; by {{ scan.started_by|default:"-" }}</div>
+    {% if scan.running %}<div class="small mt-2"><span class="spinner-border spinner-border-sm"></span> Scanning&hellip;</div>{% endif %}
+    {% if scan.message %}<div class="alert alert-{% if scan.status == 'Failed' %}danger{% else %}warning{% endif %} small py-2 mt-2 mb-0">{{ scan.message }}</div>{% endif %}
+    {% if not scan.running %}<div class="row g-2 mt-2 text-center">
+      <div class="col-4 col-md-2"><div class="border rounded p-2"><div class="fw-bold fs-5" style="color:#16a34a">{{ scan.counts.pass }}</div><small class="text-muted">checks passed</small></div></div>
+      <div class="col-4 col-md-2"><div class="border rounded p-2"><div class="fw-bold fs-5" style="color:#dc2626">{{ scan.counts.fail }}</div><small class="text-muted">checks failed</small></div></div>
+      <div class="col-4 col-md-2"><div class="border rounded p-2"><div class="fw-bold fs-5" style="color:#d97706">{{ scan.counts.notrun }}</div><small class="text-muted">could not run</small></div></div>
+      <div class="col-6 col-md-3"><div class="border rounded p-2"><div class="fw-bold fs-5">{{ scan.created_findings }}</div><small class="text-muted">new findings created</small></div></div>
+      <div class="col-6 col-md-3"><div class="border rounded p-2"><div class="fw-bold fs-5">{{ scan.known_findings }}</div><small class="text-muted">already known</small></div></div>
+    </div>{% endif %}
+  </div>
+
+  {% if found %}<div class="panel p-0 mb-3"><div class="px-3 pt-2 fw-semibold small">Findings created by this scan</div>
+    <table class="table table-sm mb-0 rt"><tbody>{% for f in found %}<tr><td><a href="{% url 'sec_finding' f.pk %}">{{ f.code }}</a></td><td><span class="lv {{ f.severity }}">{{ f.severity }}</span></td><td>{{ f.title }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+
+  {% if not scan.running %}
+  <div class="panel p-0"><div class="px-3 pt-2 fw-semibold small">Every check of this scan</div>
+    <table class="table table-sm mb-0 rt"><thead><tr><th style="width:80px">Result</th><th>Check</th><th>Detail</th></tr></thead><tbody>
+    {% for c in scan.checks %}<tr><td><span class="res {% if c.result == 'not run' %}not-run{% else %}{{ c.result }}{% endif %}">{{ c.result }}</span></td><td>{{ c.name }}</td><td style="white-space:pre-wrap;word-break:break-word">{{ c.detail }}</td></tr>
+    {% empty %}<tr><td colspan="3" class="text-muted p-3">No check was recorded.</td></tr>{% endfor %}</tbody></table></div>
+  {% else %}<script>setTimeout(() => location.reload(), 2500);</script>{% endif %}
+</div>
+{% endblock %}

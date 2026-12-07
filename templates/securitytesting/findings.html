@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Security - Vulnerability Management{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<style>
+  .rt td,.rt th{font-size:.82rem;vertical-align:middle}.na{color:#94a3b8}
+  .lv{display:inline-block;padding:1px 10px;border-radius:10px;font-size:.72rem;font-weight:700;color:#fff;background:#94a3b8}
+  .lv.Critical{background:#991b1b}.lv.High{background:#dc2626}.lv.Medium{background:#d97706}.lv.Low{background:#16a34a}.lv.Info{background:#64748b}
+</style>
+<div class="pf">
+  {% include "securitytesting/_head.html" with subtitle="One place for every finding: severity, risk, evidence, who fixes it and whether it was retested." %}
+  {% if not project %}
+    <div class="panel text-center text-muted py-5">Create a project first.</div>
+  {% else %}
+  {% include "securitytesting/_nav.html" %}
+  <form method="get" class="d-flex flex-wrap gap-2 align-items-end mb-2">
+    <input type="hidden" name="project" value="{{ project.pk }}">
+    <input name="q" value="{{ f.q }}" class="form-control form-control-sm" style="width:200px" placeholder="Search title, ID, asset, CVE">
+    <select name="status" class="form-select form-select-sm" style="width:160px"><option value="">Any status</option><option value="open" {% if f.status == 'open' %}selected{% endif %}>All open</option>{% for s in statuses %}<option {% if f.status == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select>
+    <select name="severity" class="form-select form-select-sm" style="width:120px"><option value="">Any severity</option>{% for s in severities %}<option {% if f.severity == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select>
+    <select name="area" class="form-select form-select-sm" style="width:170px"><option value="">Any area</option>{% for k, n in areas %}<option value="{{ k }}" {% if f.area == k %}selected{% endif %}>{{ n }}</option>{% endfor %}</select>
+    <select name="environment" class="form-select form-select-sm" style="width:130px"><option value="">Any environment</option>{% for e in envs %}<option {% if f.environment == e %}selected{% endif %}>{{ e }}</option>{% endfor %}</select>
+    <label class="small"><input type="checkbox" name="overdue" value="1" {% if f.overdue %}checked{% endif %}> overdue only</label>
+    <button class="btn btn-sm btn-light border">Filter</button>
+    <button type="button" class="btn btn-sm btn-pf ms-auto" data-bs-toggle="modal" data-bs-target="#newModal"><i class="bi bi-plus-lg"></i> Record a finding</button>
+  </form>
+  <div class="panel p-0">
+    <table class="table table-sm mb-0 rt">
+      <thead><tr><th>ID</th><th>Title</th><th>Area</th><th>Env</th><th>Severity</th><th>CVSS</th><th>Risk</th><th>Status</th><th>Assignee</th><th>Due</th></tr></thead>
+      <tbody>
+      {% for x in rows %}
+        <tr>
+          <td><a href="{% url 'sec_finding' x.pk %}">{{ x.code }}</a></td>
+          <td>{{ x.title }}{% if x.asset %}<div class="small text-muted">{{ x.asset }}</div>{% endif %}</td>
+          <td>{{ x.area_name }}</td><td>{{ x.environment }}</td>
+          <td><span class="lv {{ x.severity }}">{{ x.severity }}</span></td>
+          <td>{% if x.cvss is not None %}{{ x.cvss }}{% else %}<span class="na">Not available</span>{% endif %}</td>
+          <td>{% if x.risk is not None %}{{ x.risk }} <span class="lv {{ x.risk_level }}">{{ x.risk_level }}</span>{% else %}<span class="na">Not rated</span>{% endif %}</td>
+          <td>{{ x.status }}</td>
+          <td>{{ x.assignee|default:"-" }}</td>
+          <td>{% if x.due_date %}<span {% if x.overdue %}style="color:#dc2626;font-weight:600"{% endif %}>{{ x.due_date|date:"d M Y" }}{% if x.overdue %} (overdue){% endif %}</span>{% else %}-{% endif %}</td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="10" class="text-muted small p-3">No findings match. Use "Record a finding" after testing finds something.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="modal fade" id="newModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+      <form method="post" action="{% url 'sec_finding_save' %}" class="modal-content">
+        {% csrf_token %}<input type="hidden" name="project" value="{{ project.pk }}">
+        <div class="modal-header py-2"><h6 class="modal-title">Record a finding</h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+        <div class="modal-body">{% include "securitytesting/_finding_form.html" %}
+          <div class="small text-muted mt-2">The risk score is worked out from the severity and the three 1-5 ratings (see Risk Settings). Leave a rating on "Not rated" if you do not know it: the risk then stays "Not rated".</div></div>
+        <div class="modal-footer py-2"><button type="button" class="btn btn-sm btn-light border" data-bs-dismiss="modal">Cancel</button><button class="btn btn-sm btn-pf">Save finding</button></div>
+      </form>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

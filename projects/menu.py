@@ -41,12 +41,8 @@ MENU = [
          'planned': ['Automation suites and scripts', 'Run history and reports', 'Link to automatable test cases']},
         {'slug': 'api-testing', 'label': 'API Testing', 'icon': 'terminal', 'url_name': 'api_workspace'},
         {'slug': 'database-testing', 'label': 'Database Testing', 'icon': 'database', 'url_name': 'db_studio'},
-        {'slug': 'performance', 'label': 'Performance Testing', 'icon': 'speedometer2',
-         'about': 'Plan and record load, stress and response-time tests.',
-         'planned': ['Performance test plans', 'Response time and throughput results', 'Baseline comparison']},
-        {'slug': 'security', 'label': 'Security Testing', 'icon': 'shield-check',
-         'about': 'Track security test checklists and vulnerability findings.',
-         'planned': ['OWASP-based checklists', 'Vulnerability findings with severity', 'Fix verification']},
+        {'slug': 'performance', 'label': 'Performance Testing', 'icon': 'speedometer2', 'url_name': 'perf_dashboard'},
+        {'slug': 'security', 'label': 'Security Testing', 'icon': 'shield-check', 'url_name': 'sec_overview'},
         {'slug': 'cross-browser', 'label': 'Cross-Browser & Responsive', 'icon': 'globe',
          'about': 'Check that the application works across browsers and screen sizes.',
          'planned': ['Browser / device matrix', 'Results per browser and screen size', 'Screenshots as evidence']},
@@ -109,6 +105,10 @@ def active_slug(request):
         return 'org-team'
     if name and name.startswith('db_'):
         return 'database-testing'
+    if name and name.startswith('perf_'):
+        return 'performance'
+    if name and name.startswith('sec_'):
+        return 'security'
     if name and name.startswith('api_'):
         return 'api-testing'
     if request.path.startswith('/projects/'):

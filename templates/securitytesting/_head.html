@@ -1,0 +1,16 @@
+<div class="pf-head mb-3 d-flex flex-wrap align-items-center gap-3">
+  <div class="me-auto">
+    <div class="pf-eyebrow">Quality Engineering</div>
+    <h4 class="fw-bold mb-0"><i class="bi bi-shield-check text-success"></i> Security Engineering &amp; Testing</h4>
+    <small class="text-muted">{{ subtitle }}</small>
+  </div>
+  {% if project %}
+  <form method="get" class="d-flex align-items-center gap-2">
+    <label class="small fw-semibold mb-0">Project</label>
+    <select name="project" class="form-select form-select-sm" onchange="this.form.submit()">
+      {% for p in projects %}<option value="{{ p.pk }}" {% if p.pk == project.pk %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+    </select>
+  </form>
+  {% endif %}
+</div>
+{% for m in messages %}<div class="alert alert-{% if m.tags == 'error' %}danger{% else %}{{ m.tags }}{% endif %} small py-2">{{ m }}</div>{% endfor %}

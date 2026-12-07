@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}Security - {{ f.code }}{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<style>
+  .rt td,.rt th{font-size:.82rem;vertical-align:top}.na{color:#94a3b8}
+  .lv{display:inline-block;padding:1px 10px;border-radius:10px;font-size:.72rem;font-weight:700;color:#fff;background:#94a3b8}
+  .lv.Critical{background:#991b1b}.lv.High{background:#dc2626}.lv.Medium{background:#d97706}.lv.Low{background:#16a34a}.lv.Info{background:#64748b}
+  pre.ev{background:#0f172a;color:#e2e8f0;border-radius:6px;padding:8px 10px;font-size:.78rem;white-space:pre-wrap;max-height:260px;overflow:auto;margin:4px 0 0}
+</style>
+<div class="pf">
+  {% include "securitytesting/_head.html" with subtitle="One finding with its evidence, history and retests." %}
+  {% include "securitytesting/_nav.html" %}
+  <div class="panel mb-3">
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <a href="{% url 'sec_findings' %}?project={{ project.pk }}" class="btn btn-sm btn-light border"><i class="bi bi-arrow-left"></i></a>
+      <h6 class="mb-0">{{ f.code }}: {{ f.title }}</h6>
+      <span class="lv {{ f.severity }}">{{ f.severity }}</span>
+      <span class="badge bg-secondary">{{ f.status }}</span>
+      {% if f.overdue %}<span class="badge bg-danger">Overdue</span>{% endif %}
+      <span class="ms-auto d-flex gap-2">
+        <button class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#editModal"><i class="bi bi-pencil"></i> Edit</button>
+        <form method="post" action="{% url 'sec_finding_delete' f.pk %}" onsubmit="return confirm('Delete this finding with its evidence and history?')">{% csrf_token %}<button class="btn btn-sm btn-light border text-danger"><i class="bi bi-trash"></i></button></form>
+      </span>
+    </div>
+    <div class="row g-3 mt-1 small">
+      <div class="col-md-4"><b>Area:</b> {{ f.area_name }}<br><b>Environment:</b> {{ f.environment }}<br><b>Asset:</b> {{ f.asset|default:"-" }}{% if f.target %} ({{ f.target.name }}){% endif %}<br><b>Module:</b> {{ f.module|default:"-" }}<br><b>Found by:</b> {{ f.source }}</div>
+      <div class="col-md-4"><b>OWASP:</b> {{ f.owasp|default:"-" }}<br><b>CWE:</b> {{ f.cwe|default:"-" }} &nbsp; <b>CVE:</b> {{ f.cve|default:"-" }}<br>
+        <b>CVSS (technical):</b> {% if f.cvss is not None %}{{ f.cvss }}{% else %}<span class="na">Not available</span>{% endif %}<br>
+        <b>Business risk:</b> {% if f.risk is not None %}{{ f.risk }} <span class="lv {{ f.risk_level }}">{{ f.risk_level }}</span>{% else %}<span class="na">Not rated</span> (rate exploitability, exposure and asset criticality){% endif %}</div>
+      <div class="col-md-4"><b>Assignee:</b> {{ f.assignee|default:"-" }}<br><b>Due:</b> {{ f.due_date|date:"d M Y"|default:"-" }}<br><b>Defect / ticket:</b> {{ f.defect_ref|default:"-" }}<br><b>Reported by:</b> {{ f.reported_by|default:"-" }}
+        {% if f.duplicate_of %}<br><b>Duplicate of:</b> <a href="{% url 'sec_finding' f.duplicate_of.pk %}">{{ f.duplicate_of.code }}</a>{% endif %}</div>
+    </div>
+    {% if f.description %}<div class="small mt-2"><b>Description</b><br>{{ f.description|linebreaksbr }}</div>{% endif %}
+    {% if f.impact %}<div class="small mt-2"><b>Business impact</b><br>{{ f.impact|linebreaksbr }}</div>{% endif %}
+    {% if f.remediation %}<div class="small mt-2"><b>Recommended remediation</b><br>{{ f.remediation|linebreaksbr }}</div>{% endif %}
+    {% if f.reason %}<div class="small mt-2 text-muted"><b>Last decision ({{ f.decided_by|default:"-" }}):</b> {{ f.reason }}</div>{% endif %}
+  </div>
+
+  <div class="row g-3 mb-3">
+    <div class="col-lg-6"><div class="panel">
+      <div class="fw-semibold small mb-2">Move this finding</div>
+      {% if f.status == 'Ready for Retest' %}
+        <form method="post" action="{% url 'sec_finding_retest' f.pk %}" class="small">{% csrf_token %}
+          <div class="mb-1">The fix is ready. Retest it and record what you saw: a pass makes it <b>Fixed</b>, a fail <b>Reopens</b> it.</div>
+          <select name="result" class="form-select form-select-sm mb-1"><option value="">Result of the retest</option><option value="pass">Passed: the vulnerability is gone</option><option value="fail">Failed: it still exists</option></select>
+          <input name="note" class="form-control form-control-sm mb-1" placeholder="What you saw (required when it failed)">
+          <button class="btn btn-sm btn-pf">Record retest</button></form>
+      {% elif f.next_statuses %}
+        <form method="post" action="{% url 'sec_finding_move' f.pk %}" class="small">{% csrf_token %}
+          <select name="status" class="form-select form-select-sm mb-1" id="mvStatus">{% for s in f.next_statuses %}<option>{{ s }}</option>{% endfor %}</select>
+          <select name="duplicate_of" class="form-select form-select-sm mb-1" id="mvDup" style="display:none"><option value="">Which finding does it duplicate?</option>{% for o in others %}<option value="{{ o.pk }}">{{ o.code }} {{ o.title|truncatechars:50 }}</option>{% endfor %}</select>
+          <input name="note" class="form-control form-control-sm mb-1" placeholder="Justification (required for False Positive, Risk Accepted, Duplicate, Not Applicable, Reopened)">
+          <button class="btn btn-sm btn-pf">Move</button></form>
+      {% else %}<div class="small text-muted">No manual move is possible from "{{ f.status }}".</div>{% endif %}
+      <div class="small text-muted mt-2">Allowed order: New &rarr; Under Review &rarr; Confirmed &rarr; Assigned &rarr; In Remediation &rarr; Ready for Retest &rarr; (retest) Fixed &rarr; Closed.</div>
+    </div></div>
+    <div class="col-lg-6"><div class="panel">
+      <div class="fw-semibold small mb-2">Add evidence</div>
+      <form method="post" action="{% url 'sec_finding_evidence' f.pk %}" class="small">{% csrf_token %}
+        <div class="d-flex gap-2 mb-1"><select name="kind" class="form-select form-select-sm" style="width:190px">{% for k in kinds %}<option>{{ k }}</option>{% endfor %}</select><input name="title" class="form-control form-control-sm" placeholder="Title" required maxlength="200"></div>
+        <textarea name="content" class="form-control form-control-sm mb-1" rows="3" placeholder="Request / response, log lines, code reference ..."></textarea>
+        <div class="text-muted mb-1">Passwords, tokens, keys and cookies are removed automatically before saving.</div>
+        <button class="btn btn-sm btn-pf">Save evidence</button></form>
+    </div></div>
+  </div>
+
+  <div class="panel mb-3"><div class="fw-semibold small mb-2">Evidence ({{ evidence|length }})</div>
+    {% for e in evidence %}<div class="small mb-2"><b>{{ e.title }}</b> <span class="text-muted">{{ e.kind }} &middot; {{ e.added_by|default:"-" }} &middot; {{ e.created_at|date:"d M Y H:i" }}{% if e.redactions %} &middot; {{ e.redactions }} secret(s) removed{% endif %}</span>{% if e.content %}<pre class="ev">{{ e.content }}</pre>{% endif %}</div>
+    {% empty %}<div class="small text-muted">No evidence yet.</div>{% endfor %}</div>
+
+  <div class="row g-3">
+    <div class="col-lg-7"><div class="panel p-0"><div class="px-3 pt-2 fw-semibold small">History (who did what)</div>
+      <table class="table table-sm mb-0 rt"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Change</th><th>Note</th></tr></thead><tbody>
+      {% for h in history %}<tr><td class="text-nowrap">{{ h.at|date:"d M Y H:i" }}</td><td>{{ h.by|default:"-" }}</td><td>{{ h.action }}</td><td>{% if h.old or h.new %}{{ h.old|default:"-" }} &rarr; {{ h.new|default:"-" }}{% endif %}</td><td>{{ h.note }}</td></tr>{% endfor %}
+      </tbody></table></div></div>
+    <div class="col-lg-5"><div class="panel p-0"><div class="px-3 pt-2 fw-semibold small">Retests</div>
+      <table class="table table-sm mb-0 rt"><tbody>
+      {% for r in retests %}<tr><td class="text-nowrap">{{ r.at|date:"d M Y H:i" }}</td><td>{{ r.by|default:"-" }}</td><td>{% if r.passed %}<b style="color:#16a34a">Passed</b>{% else %}<b style="color:#dc2626">Failed</b>{% endif %}</td><td>{{ r.note }}</td></tr>
+      {% empty %}<tr><td class="text-muted p-3">Not retested yet.</td></tr>{% endfor %}
+      </tbody></table></div></div>
+  </div>
+
+  <div class="modal fade" id="editModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+      <form method="post" action="{% url 'sec_finding_save' %}" class="modal-content">
+        {% csrf_token %}<input type="hidden" name="project" value="{{ project.pk }}"><input type="hidden" name="id" value="{{ f.pk }}">
+        <div class="modal-header py-2"><h6 class="modal-title">Edit {{ f.code }}</h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+        <div class="modal-body">{% include "securitytesting/_finding_form.html" %}</div>
+        <div class="modal-footer py-2"><button type="button" class="btn btn-sm btn-light border" data-bs-dismiss="modal">Cancel</button><button class="btn btn-sm btn-pf">Save</button></div>
+      </form>
+    </div>
+  </div>
+</div>
+<script>
+  const mv = document.getElementById('mvStatus');
+  if (mv) { const sync = () => document.getElementById('mvDup').style.display = mv.value === 'Duplicate' ? '' : 'none'; mv.addEventListener('change', sync); sync(); }
+</script>
+{% endblock %}

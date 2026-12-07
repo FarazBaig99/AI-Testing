@@ -7,8 +7,9 @@ import re
 import time
 import uuid
 
-from . import connect
-from .guard import NotReadOnly, check_readonly
+from . import audit, connect, policy
+from .guard import NotReadOnly
+from .policy import NeedsConfirmation
 from .models import DB_TYPES
 
 MAX_ROWS = 500
@@ -86,23 +87,31 @@ def jsonable(value):
     return str(value)
 
 
-def prepare(c, sql):
-    """The statement to send: read-only connections only accept one SELECT; others run what was written
-    (a trailing ; is dropped except for PL/SQL blocks and stored program definitions)."""
-    if c.read_only:
-        return check_readonly(sql)
-    text = (sql or '').strip()
-    if not text:
-        raise NotReadOnly('Write a statement first.')
-    if PLSQL_START.match(text):
-        return text
-    return text.rstrip(';').rstrip()
+def prepare(c, sql, source='studio', confirm=False):
+    """The statement to send, after the policy gate (read-only, production, risky statements)."""
+    return policy.authorize(c, sql, source, confirm)
 
 
-def run_sql(c, sql, limit=MAX_ROWS):
-    """Returns {columns, rows, truncated, ms, sql, rowcount, changed}. Raises QueryError / NotReadOnly.
-    A statement that returns no rows is committed and reports how many rows it changed."""
-    statement = prepare(c, sql)
+def run_sql(c, sql, limit=MAX_ROWS, user=None, source='studio', confirm=False):
+    """Returns {columns, rows, truncated, ms, sql, rowcount, changed}. Raises QueryError / NotReadOnly /
+    NeedsConfirmation. A statement that returns no rows is committed and reports how many rows it changed.
+    Every attempt is written to the audit log (who, which connection, redacted SQL, outcome)."""
+    try:
+        statement = prepare(c, sql, source, confirm)
+    except (NotReadOnly, NeedsConfirmation) as exc:
+        audit.record(c, sql, 'blocked', source, user, str(exc))
+        raise
+    try:
+        result = _execute(c, statement, limit)
+    except QueryError as exc:
+        audit.record(c, statement, 'error', source, user, str(exc))
+        raise
+    audit.record(c, statement, 'ok', source, user, '', result['rowcount'] if not result['columns'] else len(result['rows']),
+                 result['ms'])
+    return result
+
+
+def _execute(c, statement, limit):
     started = time.time()
     try:
         conn = open_conn(c, readonly=c.read_only)
@@ -149,4 +158,4 @@ def _short(exc):
     return f'{type(exc).__name__}: {str(exc)[:300]}'
 
 
-__all__ = ['run_sql', 'run_select', 'QueryError', 'NotReadOnly', 'jsonable', 'is_query']
+__all__ = ['run_sql', 'run_select', 'QueryError', 'NotReadOnly', 'NeedsConfirmation', 'jsonable', 'is_query']

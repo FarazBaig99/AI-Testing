@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}Performance - Scenarios{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<style>
+  .sc{border:1px solid #e2e8f0;border-radius:8px;background:#fff;padding:12px 14px;margin-bottom:10px}
+  .irow{display:grid;grid-template-columns:150px 1fr 90px auto;gap:6px;margin-bottom:4px}
+  .chip{display:inline-block;background:#f1f5f9;border-radius:10px;padding:1px 9px;font-size:.74rem;margin-right:4px}
+  .risk{color:#b45309;font-size:.76rem;margin:0 0 6px 156px}
+  .it{font-size:.84rem;padding:3px 0;border-top:1px solid #f1f5f9}
+</style>
+<div class="pf">
+  {% include "perftesting/_head.html" with subtitle="What to test: your existing APIs, workflows and database queries, each with its share of the traffic." %}
+  {% if not project %}
+    <div class="panel text-center text-muted py-5">Create a project first.</div>
+  {% else %}
+  {% include "perftesting/_nav.html" %}
+  <div class="small text-muted mb-2">
+    A scenario <b>points at</b> what the testers already built (nothing is copied): API test cases, saved requests and workflows from API Testing,
+    and database queries from Database Testing. Shares must add up to 100%. Available in this project:
+    {% for label, n in catalog_counts %}<span class="chip">{{ label }}: <b>{{ n }}</b></span>{% endfor %}
+  </div>
+
+  <form method="post" action="{% url 'perf_scenario_save' %}" class="panel mb-3" id="sForm">
+    {% csrf_token %}<input type="hidden" name="project" value="{{ project.pk }}"><input type="hidden" name="id" id="sId">
+    <h6 id="sTitle" class="mb-2">New scenario</h6>
+    <div class="row g-2 mb-2">
+      <div class="col-md-4"><label class="form-label small mb-0">Name</label><input name="name" id="sName" class="form-control form-control-sm" required maxlength="150" placeholder="ACS peak hour"></div>
+      <div class="col-md-5"><label class="form-label small mb-0">Description</label><input name="description" id="sDesc" class="form-control form-control-sm" maxlength="500"></div>
+      <div class="col-md-3"><label class="form-label small mb-0">Workload model</label>
+        <select name="workload" id="sWl" class="form-select form-select-sm"><option value="">Choose later</option>{% for w in workloads %}<option value="{{ w.pk }}">{{ w.name }}</option>{% endfor %}</select></div>
+    </div>
+    <div class="d-flex align-items-center mb-1"><label class="form-label small fw-semibold mb-0">What is tested</label><span class="ms-auto small" id="sSum"></span></div>
+    <div id="sRows"></div>
+    <button type="button" class="btn btn-sm btn-outline-pf" id="sAdd">+ Add item</button>
+    <div class="mt-3 d-flex gap-2">
+      <button class="btn btn-sm btn-pf"><i class="bi bi-floppy"></i> Save scenario</button>
+      <button type="button" class="btn btn-sm btn-light border" id="sReset" style="display:none">Cancel edit</button>
+    </div>
+  </form>
+
+  {% for row in scenarios %}
+  {% with s=row.obj %}
+  <div class="sc">
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+      <b>{{ s.name }}</b><span class="text-muted small">v{{ s.version }}</span>
+      {% if s.workload %}<span class="chip">{{ s.workload.name }} &middot; {{ s.workload.size_label }}</span>{% else %}<span class="chip">no workload model yet</span>{% endif %}
+      <span class="ms-auto">
+        <button type="button" class="btn btn-sm btn-light border s-edit" data-s='{{ row.payload }}'><i class="bi bi-pencil"></i></button>
+        <form method="post" action="{% url 'perf_scenario_delete' s.pk %}" class="d-inline" onsubmit="return confirm('Delete this scenario?')">{% csrf_token %}<button class="btn btn-sm btn-light border text-danger"><i class="bi bi-trash"></i></button></form>
+      </span>
+    </div>
+    {% if s.description %}<div class="small text-muted">{{ s.description }}</div>{% endif %}
+    <div class="mt-1">{% for it in row.items %}
+      <div class="it"><span class="chip">{{ it.kind_name }}</span><b>{{ it.label }}</b> <span class="text-muted small">{{ it.detail }}</span>
+        <span class="float-end"><b>{{ it.percent|floatformat:"-1" }}%</b></span>
+        {% if it.risk %}<div class="small" style="color:#b45309"><i class="bi bi-exclamation-triangle"></i> {{ it.risk }}</div>{% endif %}</div>
+    {% endfor %}</div>
+  </div>
+  {% endwith %}
+  {% empty %}
+  <div class="panel text-center text-muted py-4">No scenario yet. Pick the APIs, workflows and database queries you want to put under load.</div>
+  {% endfor %}
+  {% endif %}
+</div>
+{% if project %}{{ catalog|json_script:"catData" }}{% endif %}
+<script>
+(function () {
+  const $ = id => document.getElementById(id); if (!$('sForm')) return;
+  const CAT = JSON.parse($('catData').textContent);
+  const KINDS = [{% for k, l in kinds %}["{{ k }}", "{{ l }}"],{% endfor %}];
+  function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; }
+  function fillItems(sel, kind, keep) {
+    sel.innerHTML = '';
+    (CAT[kind] || []).forEach(r => { const o = el('option', '', r.label + '  (' + r.detail.slice(0, 60) + ')'); o.value = r.id; sel.append(o); });
+    if (!sel.options.length) { const o = el('option', '', 'Nothing of this kind in the project'); o.value = ''; sel.append(o); }
+    if (keep) sel.value = keep;
+  }
+  function row(it) {
+    it = it || {kind: 'case', id: '', percent: ''};
+    const wrap = el('div'), r = el('div', 'irow'), risk = el('div', 'risk');
+    const kind = el('select', 'form-select form-select-sm'); kind.name = 'item_kind';
+    KINDS.forEach(([k, l]) => { const o = el('option', '', l); o.value = k; kind.append(o); }); kind.value = it.kind;
+    const item = el('select', 'form-select form-select-sm'); item.name = 'item_id'; fillItems(item, it.kind, it.id);
+    const pct = el('input', 'form-control form-control-sm'); pct.name = 'item_percent'; pct.type = 'number'; pct.step = 'any'; pct.min = '0.1'; pct.max = '100'; pct.placeholder = '%'; pct.value = it.percent; pct.addEventListener('input', sum);
+    const del = el('button', 'btn btn-sm btn-light border text-danger', '×'); del.type = 'button'; del.addEventListener('click', () => { wrap.remove(); sum(); });
+    function showRisk() { const f = (CAT[kind.value] || []).find(x => String(x.id) === item.value); risk.textContent = f && f.risk ? '⚠ ' + f.risk : ''; risk.style.display = risk.textContent ? '' : 'none'; }
+    kind.addEventListener('change', () => { fillItems(item, kind.value); showRisk(); }); item.addEventListener('change', showRisk);
+    r.append(kind, item, pct, del); wrap.append(r, risk); $('sRows').append(wrap); showRisk(); sum();
+  }
+  function sum() {
+    const t = [...document.querySelectorAll('[name=item_percent]')].reduce((a, i) => a + (parseFloat(i.value) || 0), 0), e = $('sSum');
+    e.textContent = 'Total ' + Math.round(t * 100) / 100 + '%'; e.className = 'ms-auto small ' + (Math.abs(t - 100) < 0.01 ? 'text-success' : 'text-danger');
+  }
+  $('sAdd').addEventListener('click', () => row());
+  function reset() { $('sForm').reset(); $('sId').value = ''; $('sRows').innerHTML = ''; row(); $('sTitle').textContent = 'New scenario'; $('sReset').style.display = 'none'; }
+  $('sReset').addEventListener('click', reset);
+  document.querySelectorAll('.s-edit').forEach(b => b.addEventListener('click', () => {
+    const s = JSON.parse(b.dataset.s);
+    $('sId').value = s.id; $('sName').value = s.name; $('sDesc').value = s.description; $('sWl').value = s.workload || '';
+    $('sRows').innerHTML = ''; s.items.forEach(row); $('sTitle').textContent = 'Edit scenario'; $('sReset').style.display = ''; $('sForm').scrollIntoView({behavior: 'smooth'});
+  }));
+  reset();
+})();
+</script>
+{% endblock %}

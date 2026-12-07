@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% block title %}Performance - Run #{{ run.pk }}{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<style>
+  .st{display:inline-block;padding:1px 9px;border-radius:10px;font-size:.72rem;font-weight:700;color:#fff}
+  .st.finished{background:#16a34a}.st.running,.st.queued{background:#2563eb}.st.failed{background:#dc2626}.st.stopped{background:#d97706}
+  .tile{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;height:100%}
+  .tile small{color:#64748b;font-size:.68rem;text-transform:uppercase;letter-spacing:.05em;font-weight:600}
+  .tile .v{font-size:1.3rem;font-weight:700;display:block;line-height:1.25}.tile .v.na{font-size:.95rem;color:#94a3b8;font-weight:600}
+  .rt td,.rt th{font-size:.82rem;vertical-align:middle}
+  .na{color:#94a3b8}
+  .vd{display:inline-block;padding:1px 9px;border-radius:10px;font-size:.72rem;font-weight:700;color:#fff}
+  .vd.ok{background:#16a34a}.vd.bad{background:#dc2626}.vd.none{background:#94a3b8}
+  canvas{width:100%;height:230px;background:#fff;border:1px solid #e2e8f0;border-radius:10px}
+</style>
+<div class="pf">
+  {% include "perftesting/_head.html" with subtitle="Result of one test run." %}
+  {% include "perftesting/_nav.html" %}
+  <div class="panel mb-3">
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+      <h6 class="mb-0">Run #{{ run.pk }}: {{ run.plan_name }}</h6>
+      <span class="st {{ run.status }}" id="rStatus">{{ run.status|capfirst }}</span>
+      <span class="small text-muted">{{ run.kind_name }} &middot; {% if run.calls %}{{ run.calls|length }} request(s){% else %}{{ run.method }} {{ run.url }}{% endif %}</span>
+      <span class="ms-auto d-flex gap-2">
+        <a class="btn btn-sm btn-light border" href="{% url 'perf_runs' %}?project={{ run.project_id }}">All runs</a>
+        {% if run.active %}<form method="post" action="{% url 'perf_run_stop' run.pk %}" id="stopForm">{% csrf_token %}<button class="btn btn-sm btn-outline-danger"><i class="bi bi-stop-circle"></i> Stop test</button></form>{% endif %}
+      </span>
+    </div>
+    {% if run.calls %}
+    <div class="small mt-1"><i class="bi bi-sliders text-primary"></i> <b>{{ run.load_summary }}</b></div>
+    {% for c in run.calls_view %}<div class="small text-muted"><span class="badge bg-light text-dark border">{{ c.method }}</span> {{ c.name }} <span class="text-muted">{{ c.url }}</span></div>{% endfor %}
+    {% for n in run.notes %}<div class="small" style="color:#b45309"><i class="bi bi-exclamation-triangle"></i> {{ n }}</div>{% endfor %}
+    {% else %}
+    <div class="small text-muted mt-1">{{ run.stages|length }} step(s), up to {{ run.peak_users }} users, planned {{ run.planned_seconds }} s{% if run.k6_version %} &middot; {{ run.k6_version }}{% endif %}</div>
+    {% endif %}
+    <div class="progress mt-2" id="rProg" style="{% if not run.active %}display:none{% endif %}"><div class="progress-bar" id="rBar" style="width:0%"></div></div>
+    <div class="small mt-1" id="rNow"></div>
+    <div class="alert alert-danger small py-2 mt-2 mb-0" id="rErr" style="{% if not run.error %}display:none{% endif %};white-space:pre-wrap">{{ run.error }}</div>
+  </div>
+
+  <div class="row g-2 mb-3" id="tiles"></div>
+  <div class="mb-3"><div class="small fw-semibold mb-1">Response time and users over time</div><canvas id="chart" width="1100" height="230"></canvas>
+    <div class="small text-muted mt-1"><span style="color:#059669">&#9632;</span> average (ms) &nbsp; <span style="color:#dc2626">&#9632;</span> P95 (ms) &nbsp; <span style="color:#2563eb">&#9632;</span> active users</div></div>
+
+  <div class="panel p-0 mb-3"><div class="px-3 pt-2 fw-semibold small">Step by step</div>
+    <table class="table table-sm mb-0 rt"><thead><tr><th>Step</th><th>Users</th><th>Seconds</th><th>Requests</th><th>Average</th><th>P95</th><th>P99</th><th>Errors</th><th>Requests/s</th></tr></thead><tbody id="stepRows"></tbody></table></div>
+
+  {% if run.calls %}
+  <div class="panel p-0 mb-3"><div class="px-3 pt-2 fw-semibold small">Each API separately</div>
+    <table class="table table-sm mb-0 rt"><thead><tr><th>API</th><th>Requests</th><th>Average</th><th>P95</th><th>P99</th><th>Slowest</th><th>Errors</th></tr></thead><tbody id="callRows"></tbody></table></div>
+  {% endif %}
+
+  <div class="row g-3">
+    <div class="col-md-5"><div class="panel p-0"><div class="px-3 pt-2 fw-semibold small">Answers received (status codes)</div>
+      <table class="table table-sm mb-0 rt"><tbody id="statusRows"></tbody></table></div></div>
+    <div class="col-md-7"><div class="panel p-0"><div class="px-3 pt-2 fw-semibold small">Against the approved targets (SLA / SLO)</div>
+      <table class="table table-sm mb-0 rt"><thead><tr><th>Target</th><th>Measured</th><th>Result</th></tr></thead><tbody>
+      {% for v in verdicts %}<tr><td>{{ v.target.level }}: {{ v.target.label }} {{ v.target.symbol }} {{ v.target.value|floatformat:"-3" }} {{ v.target.unit }}</td>
+        <td>{% if v.measured is not None %}{{ v.measured }} {{ v.target.unit }}{% else %}<span class="na">Not available</span>{% endif %}</td>
+        <td>{% if v.ok is None %}<span class="vd none">Not evaluated</span>{% elif v.ok %}<span class="vd ok">Passed</span>{% else %}<span class="vd bad">Failed</span>{% endif %}</td></tr>
+      {% empty %}<tr><td colspan="3" class="text-muted small p-3">{% if run.active %}Shown when the test has finished.{% else %}No approved target applies to this test. Add and approve targets in Targets &amp; SLAs.{% endif %}</td></tr>{% endfor %}
+      </tbody></table></div></div>
+  </div>
+</div>
+{{ results|json_script:"initResults" }}
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const STATUS_URL = "{% url 'perf_run_status' run.pk %}", PLANNED = {{ run.planned_seconds }}, STAGES = {{ run.stages|safe }};
+  const TILES = [['Requests', 'samples', ''], ['Average', 'avg_ms', ' ms'], ['P90', 'p90_ms', ' ms'], ['P95', 'p95_ms', ' ms'], ['P99', 'p99_ms', ' ms'], ['Slowest', 'max_ms', ' ms'],
+                 ['Error rate', 'error_rate_pct', ' %'], ['Requests per second', 'throughput_rps', '']];
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+  const val = (v, suffix) => (v === null || v === undefined) ? null : v + suffix;
+  function cell(tr, v, suffix) { const td = el('td'); const t = val(v, suffix); if (t === null) { td.className = 'na'; td.textContent = 'Not available'; } else td.textContent = t; tr.append(td); }
+
+  function tiles(o) {
+    const box = $('tiles'); box.innerHTML = '';
+    TILES.forEach(([label, key, suffix]) => {
+      const col = el('div', 'col-6 col-md-3 col-lg'), t = el('div', 'tile'), v = val(key === 'samples' && !o.samples ? null : o[key], suffix);
+      t.append(el('small', '', label), el('span', 'v' + (v === null ? ' na' : ''), v === null ? 'Not available' : v)); col.append(t); box.append(col);
+    });
+  }
+  function steps(list) {
+    const body = $('stepRows'); body.innerHTML = '';
+    STAGES.forEach((s, i) => {
+      const r = (list || []).find(x => x.step === i + 1) || {}, tr = el('tr');
+      tr.append(el('td', '', 'Step ' + (i + 1)), el('td', '', s.users), el('td', '', s.seconds));
+      cell(tr, r.samples ? r.samples : null, ''); cell(tr, r.avg_ms, ' ms'); cell(tr, r.p95_ms, ' ms'); cell(tr, r.p99_ms, ' ms'); cell(tr, r.error_rate_pct, ' %'); cell(tr, r.throughput_rps, '');
+      body.append(tr);
+    });
+  }
+  function callTable(list) {
+    const body = $('callRows'); if (!body) return; body.innerHTML = '';
+    if (!list || !list.length) { const tr = el('tr'); tr.append(el('td', 'na p-3', 'Not available')); body.append(tr); return; }
+    list.forEach(c => { const tr = el('tr'); tr.append(el('td', '', c.name)); cell(tr, c.samples, ''); cell(tr, c.avg_ms, ' ms'); cell(tr, c.p95_ms, ' ms'); cell(tr, c.p99_ms, ' ms'); cell(tr, c.max_ms, ' ms'); cell(tr, c.error_rate_pct, ' %'); body.append(tr); });
+  }
+  function statuses(map) {
+    const body = $('statusRows'); body.innerHTML = ''; const keys = Object.keys(map || {}).sort();
+    if (!keys.length) { const tr = el('tr'), td = el('td', 'na p-3', 'Not available'); tr.append(td); body.append(tr); return; }
+    keys.forEach(k => { const tr = el('tr'); tr.append(el('td', '', k === '0' ? '0 (no answer: timeout or connection failed)' : k), el('td', 'text-end', map[k])); body.append(tr); });
+  }
+  function chart(tl) {
+    const c = $('chart'), g = c.getContext('2d'), W = c.width, H = c.height, padL = 46, padB = 24, padT = 10, padR = 46;
+    g.clearRect(0, 0, W, H); g.font = '11px sans-serif'; g.fillStyle = '#64748b'; g.strokeStyle = '#e2e8f0';
+    if (!tl || !tl.length) { g.fillText('Not available: no request has been measured yet.', 14, 24); return; }
+    const tmax = Math.max(...tl.map(p => p.t)) + 5, ymax = Math.max(1, ...tl.map(p => Math.max(p.avg_ms || 0, p.p95_ms || 0))), umax = Math.max(1, ...tl.map(p => p.users || 0));
+    const X = t => padL + (W - padL - padR) * t / tmax, Y = v => H - padB - (H - padB - padT) * v / ymax, U = v => H - padB - (H - padB - padT) * v / umax;
+    for (let i = 0; i <= 4; i++) { const y = padT + (H - padB - padT) * i / 4; g.beginPath(); g.moveTo(padL, y); g.lineTo(W - padR, y); g.stroke();
+      g.fillText(Math.round(ymax * (1 - i / 4)) + ' ms', 4, y + 4); g.fillText(Math.round(umax * (1 - i / 4) * 10) / 10, W - padR + 6, y + 4); }
+    g.fillText(Math.round(tmax) + ' s', W - padR - 24, H - 6); g.fillText('0 s', padL, H - 6);
+    function line(key, color, fy) { g.strokeStyle = color; g.lineWidth = 2; g.beginPath(); let started = false;
+      tl.forEach(p => { if (p[key] === null || p[key] === undefined) return; const x = X(p.t), y = fy(p[key]); if (!started) { g.moveTo(x, y); started = true; } else g.lineTo(x, y); }); g.stroke(); }
+    line('users', '#2563eb', U); line('avg_ms', '#059669', Y); line('p95_ms', '#dc2626', Y); g.lineWidth = 1;
+  }
+  function paint(d) {
+    const r = d.results || {}; tiles(r.overall || {}); steps(r.steps); callTable(r.calls); statuses(r.statuses); chart(r.timeline);
+    const st = $('rStatus'); st.textContent = d.status.charAt(0).toUpperCase() + d.status.slice(1); st.className = 'st ' + d.status;
+    if (d.error) { $('rErr').style.display = ''; $('rErr').textContent = d.error; }
+    if (d.active) {
+      const e = d.elapsed || 0, pct = Math.min(100, Math.round(100 * e / Math.max(1, PLANNED))); $('rBar').style.width = pct + '%';
+      let acc = 0, cur = null; STAGES.forEach((s, i) => { if (cur === null && e < acc + s.seconds) cur = i; acc += s.seconds; });
+      $('rNow').textContent = d.status === 'queued' ? 'Starting...' : 'Running: ' + e + ' s of ' + PLANNED + ' s' + (cur !== null ? ' · step ' + (cur + 1) + ' of ' + STAGES.length + ' (' + STAGES[cur].users + ' users)' : '');
+    } else { $('rProg').style.display = 'none'; $('rNow').textContent = ''; const f = $('stopForm'); if (f) f.style.display = 'none'; }
+  }
+  paint({status: "{{ run.status }}", active: {{ run.active|yesno:"true,false" }}, elapsed: 0, error: "", results: JSON.parse($('initResults').textContent)});
+  {% if run.active %}
+  let wasActive = true;
+  const timer = setInterval(async () => {
+    try { const d = await (await fetch(STATUS_URL)).json(); paint(d); if (!d.active) { clearInterval(timer); if (wasActive) location.reload(); } } catch (e) { /* try again */ }
+  }, 3000);
+  {% endif %}
+})();
+</script>
+{% endblock %}

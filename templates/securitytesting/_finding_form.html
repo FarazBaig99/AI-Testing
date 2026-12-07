@@ -1,0 +1,25 @@
+{% with fo=form.finding %}
+<div class="row g-2">
+  <div class="col-12"><label class="form-label small mb-0">Title *</label><input name="title" class="form-control form-control-sm" required maxlength="300" value="{{ fo.title|default:'' }}"></div>
+  <div class="col-md-3"><label class="form-label small mb-0">Area</label><select name="area" class="form-select form-select-sm">{% for k, n in form.areas %}<option value="{{ k }}" {% if fo.area == k %}selected{% endif %}>{{ n }}</option>{% endfor %}</select></div>
+  <div class="col-md-3"><label class="form-label small mb-0">Environment</label><select name="environment" class="form-select form-select-sm">{% for e in form.envs %}<option {% if fo.environment == e or not fo and e == 'QA' %}selected{% endif %}>{{ e }}</option>{% endfor %}</select></div>
+  <div class="col-md-3"><label class="form-label small mb-0">Severity</label><select name="severity" class="form-select form-select-sm">{% for s in form.severities %}<option {% if fo.severity == s or not fo and s == 'Medium' %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></div>
+  <div class="col-md-3"><label class="form-label small mb-0">Found by</label><select name="source" class="form-select form-select-sm">{% for s in form.sources %}<option {% if fo.source == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></div>
+  <div class="col-md-8"><label class="form-label small mb-0">Asset (URL, API, server, database or code)</label><input name="asset" class="form-control form-control-sm" maxlength="500" value="{{ fo.asset|default:'' }}"></div>
+  <div class="col-md-4"><label class="form-label small mb-0">Authorized target</label><select name="target" class="form-select form-select-sm"><option value="">-</option>{% for t in form.targets %}<option value="{{ t.pk }}" {% if fo.target_id == t.pk %}selected{% endif %}>{{ t.name }}</option>{% endfor %}</select></div>
+  <div class="col-md-6"><label class="form-label small mb-0">OWASP category</label><select name="owasp" class="form-select form-select-sm"><option value="">-</option>{% for o in form.owasp %}<option {% if fo.owasp == o %}selected{% endif %}>{{ o }}</option>{% endfor %}</select></div>
+  <div class="col-md-2"><label class="form-label small mb-0">CWE</label><input name="cwe" class="form-control form-control-sm" placeholder="CWE-79" value="{{ fo.cwe|default:'' }}"></div>
+  <div class="col-md-2"><label class="form-label small mb-0">CVE</label><input name="cve" class="form-control form-control-sm" placeholder="CVE-2024-12345" value="{{ fo.cve|default:'' }}"></div>
+  <div class="col-md-2"><label class="form-label small mb-0">CVSS (0-10)</label><input name="cvss" class="form-control form-control-sm" value="{{ fo.cvss|default_if_none:'' }}"></div>
+  {% for key, label in form.factors %}
+  <div class="col-md-4"><label class="form-label small mb-0">{{ label }} (1-5)</label><select name="{{ key }}" class="form-select form-select-sm"><option value="">Not rated</option>{% for n in "12345" %}<option value="{{ n }}" {% if key == 'exploitability' and fo.exploitability|stringformat:'s' == n or key == 'exposure' and fo.exposure|stringformat:'s' == n or key == 'criticality' and fo.criticality|stringformat:'s' == n %}selected{% endif %}>{{ n }}</option>{% endfor %}</select></div>
+  {% endfor %}
+  <div class="col-md-4"><label class="form-label small mb-0">Module</label><input name="module" class="form-control form-control-sm" value="{{ fo.module|default:'' }}"></div>
+  <div class="col-md-4"><label class="form-label small mb-0">Assignee (developer)</label><select name="assignee" class="form-select form-select-sm"><option value="">-</option>{% for u in form.users %}<option value="{{ u.pk }}" {% if fo.assignee_id == u.pk %}selected{% endif %}>{{ u.get_username }}</option>{% endfor %}</select></div>
+  <div class="col-md-4"><label class="form-label small mb-0">Due date (empty = from remediation policy)</label><input type="date" name="due_date" class="form-control form-control-sm" value="{{ fo.due_date|date:'Y-m-d' }}"></div>
+  <div class="col-md-12"><label class="form-label small mb-0">Defect / ticket reference</label><input name="defect_ref" class="form-control form-control-sm" maxlength="200" value="{{ fo.defect_ref|default:'' }}"></div>
+  <div class="col-12"><label class="form-label small mb-0">Description</label><textarea name="description" class="form-control form-control-sm" rows="2">{{ fo.description|default:'' }}</textarea></div>
+  <div class="col-md-6"><label class="form-label small mb-0">Business impact</label><textarea name="impact" class="form-control form-control-sm" rows="2">{{ fo.impact|default:'' }}</textarea></div>
+  <div class="col-md-6"><label class="form-label small mb-0">Recommended remediation</label><textarea name="remediation" class="form-control form-control-sm" rows="2">{{ fo.remediation|default:'' }}</textarea></div>
+</div>
+{% endwith %}

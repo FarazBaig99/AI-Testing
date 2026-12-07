@@ -1,0 +1,8 @@
+<ul class="nav nav-tabs mb-3">
+  <li class="nav-item"><a class="nav-link {% if tab == 'dashboard' %}active{% endif %}" href="{% url 'perf_dashboard' %}?project={{ project.pk }}"><i class="bi bi-speedometer2"></i> Dashboard</a></li>
+  <li class="nav-item"><a class="nav-link {% if tab == 'quick' %}active{% endif %}" href="{% url 'perf_quick' %}?project={{ project.pk }}"><i class="bi bi-magic"></i> Guided Test</a></li>
+  <li class="nav-item"><a class="nav-link {% if tab == 'runs' %}active{% endif %}" href="{% url 'perf_runs' %}?project={{ project.pk }}"><i class="bi bi-play-circle"></i> Runs &amp; Results</a></li>
+  <li class="nav-item"><a class="nav-link {% if tab == 'targets' %}active{% endif %}" href="{% url 'perf_targets' %}?project={{ project.pk }}"><i class="bi bi-bullseye"></i> Targets &amp; SLAs</a></li>
+  <li class="nav-item"><a class="nav-link {% if tab == 'workloads' %}active{% endif %}" href="{% url 'perf_workloads' %}?project={{ project.pk }}"><i class="bi bi-people"></i> Workload Models</a></li>
+  <li class="nav-item"><a class="nav-link {% if tab == 'scenarios' %}active{% endif %}" href="{% url 'perf_scenarios' %}?project={{ project.pk }}"><i class="bi bi-diagram-3"></i> Scenarios</a></li>
+</ul>

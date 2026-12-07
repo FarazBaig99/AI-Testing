@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}Security - {{ entity.label }}{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<style>.rt td,.rt th{font-size:.82rem;vertical-align:middle}.ok{color:#16a34a;font-weight:600}.no{color:#b45309;font-weight:600}</style>
+<div class="pf">
+  {% include "securitytesting/_head.html" with subtitle=entity.about %}
+  {% if not project %}
+    <div class="panel text-center text-muted py-5">Create a project first.</div>
+  {% else %}
+  {% include "securitytesting/_nav.html" %}
+  <div class="d-flex align-items-center mb-2">
+    <h6 class="mb-0"><i class="bi bi-{{ entity.icon }}"></i> {{ entity.label }}</h6>
+    <button class="btn btn-sm btn-pf ms-auto" id="addBtn"><i class="bi bi-plus-lg"></i> New {{ entity.one }}</button>
+  </div>
+  <div class="panel p-0">
+    <table class="table table-sm mb-0 rt">
+      <thead><tr>{% for h in headers %}<th>{{ h }}</th>{% endfor %}<th></th></tr></thead>
+      <tbody>
+      {% for r in rows %}
+        <tr>
+          {% for c in r.cells %}<td>{% if c == 'Authorized' %}<span class="ok">{{ c }}</span>{% elif 'Not authorized' in c %}<span class="no">{{ c }}</span>{% else %}{{ c|default:"-" }}{% endif %}</td>{% endfor %}
+          <td class="text-nowrap text-end">
+            {% if key == 'targets' %}
+              {% if r.obj.authorized %}
+              <form method="post" action="{% url 'sec_target_authorize' r.obj.pk %}" class="d-inline">{% csrf_token %}<input type="hidden" name="revoke" value="1"><button class="btn btn-sm btn-light border" title="Authorized by {{ r.obj.authorized_by }} on {{ r.obj.authorized_at|date:'d M Y H:i' }}">Withdraw</button></form>
+              {% else %}
+              <form method="post" action="{% url 'sec_target_authorize' r.obj.pk %}" class="d-inline">{% csrf_token %}
+                {% if r.obj.production %}<label class="small me-1"><input type="checkbox" name="production_ok" value="1"> owner approved live testing</label>{% endif %}
+                <button class="btn btn-sm btn-outline-success">Authorize</button></form>
+              {% endif %}
+            {% endif %}
+            <button class="btn btn-sm btn-outline-primary edit-btn" data-id="{{ r.obj.pk }}">Edit</button>
+            <form method="post" action="{% url 'sec_entity_delete' key r.obj.pk %}" class="d-inline" onsubmit="return confirm('Delete this {{ entity.one }}?')">{% csrf_token %}<button class="btn btn-sm btn-light border text-danger"><i class="bi bi-trash"></i></button></form>
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="{{ headers|length|add:1 }}" class="text-muted small p-3">Nothing here yet. Use "New {{ entity.one }}".</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="modal fade" id="eModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+      <form method="post" action="{% url 'sec_entity_save' key %}" class="modal-content" id="eForm">
+        {% csrf_token %}<input type="hidden" name="project" value="{{ project.pk }}"><input type="hidden" name="id" id="eId">
+        <div class="modal-header py-2"><h6 class="modal-title" id="eTitle">New {{ entity.one }}</h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+        <div class="modal-body"><div class="row g-2">
+        {% for f in fields %}
+          <div class="{% if f.wide %}col-12{% else %}col-md-6{% endif %}">
+            <label class="form-label small mb-0">{{ f.label }}{% if f.required %} *{% endif %}</label>
+            {% if f.kind == 'textarea' %}<textarea name="{{ f.name }}" class="form-control form-control-sm" rows="2"></textarea>
+            {% elif f.kind == 'select' %}<select name="{{ f.name }}" class="form-select form-select-sm">{% if not f.required %}<option value="">-</option>{% endif %}{% for v, t in f.options %}<option value="{{ v }}">{{ t }}</option>{% endfor %}</select>
+            {% elif f.kind == 'refs' %}<select name="{{ f.name }}" class="form-select form-select-sm" multiple size="4">{% for v, t in f.options %}<option value="{{ v }}">{{ t }}</option>{% endfor %}</select>
+            {% elif f.kind == 'date' %}<input type="date" name="{{ f.name }}" class="form-control form-control-sm">
+            {% else %}<input name="{{ f.name }}" class="form-control form-control-sm" {% if f.required %}required{% endif %}>{% endif %}
+          </div>
+        {% endfor %}
+        </div></div>
+        <div class="modal-footer py-2"><button type="button" class="btn btn-sm btn-light border" data-bs-dismiss="modal">Cancel</button><button class="btn btn-sm btn-pf">Save</button></div>
+      </form>
+    </div>
+  </div>
+  <script>
+  (function () {
+    const form = document.getElementById('eForm'), modal = () => bootstrap.Modal.getOrCreateInstance(document.getElementById('eModal'));
+    function fill(data) {
+      form.reset(); document.getElementById('eId').value = data.id || '';
+      document.getElementById('eTitle').textContent = data.id ? 'Edit {{ entity.one }}' : 'New {{ entity.one }}';
+      Object.keys(data).forEach(k => { const el = form.elements[k]; if (!el || k === 'id' || k === 'project') return;
+        if (el.multiple) Array.from(el.options).forEach(o => o.selected = (data[k] || []).includes(Number(o.value))); else el.value = data[k]; });
+      modal().show();
+    }
+    document.getElementById('addBtn').addEventListener('click', () => fill({}));
+    document.querySelectorAll('.edit-btn').forEach(b => b.addEventListener('click', async () => {
+      fill(await (await fetch('/security/planning/{{ key }}/' + b.dataset.id + '/json/')).json());
+    }));
+  })();
+  </script>
+  {% endif %}
+</div>
+{% endblock %}

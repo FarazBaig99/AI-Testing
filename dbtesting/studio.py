@@ -6,7 +6,8 @@ from apitesting.scripting import VAR_RE, dict_to_rows, project_rows, rows_to_dic
 from apitesting.models import ProjectVariables
 
 from . import brain, schema
-from .executor import QueryError, run_sql
+from . import explain as explain_plan
+from .executor import NeedsConfirmation, QueryError, is_query, run_sql
 from .guard import NotReadOnly
 
 OPS = [
@@ -180,7 +181,8 @@ def save_to_project(project, values):
         pv.save(update_fields=['variables'])
 
 
-def run_step(project, connection_id, sql, variables=None, checks=None, test_values=None, commit=False):
+def run_step(project, connection_id, sql, variables=None, checks=None, test_values=None, commit=False, user=None,
+             confirm=False):
     """Run one database step. commit=False is a trial (nothing is written to the Variables screen).
     Returns a dict with ok, error, result, captured, saved, checks, passed."""
     out = {'ok': False, 'error': '', 'result': None, 'captured': {}, 'saved': [], 'checks': [], 'database': ''}
@@ -195,7 +197,11 @@ def run_step(project, connection_id, sql, variables=None, checks=None, test_valu
     try:
         conn = pick_connection(project, connection_id, filled)
         out['database'], out['connection_id'] = conn.name, conn.pk
-        result = run_sql(conn, filled)
+        result = run_sql(conn, filled, user=user, source='studio', confirm=confirm)
+    except NeedsConfirmation as exc:
+        out['error'] = str(exc)
+        out['needs_confirm'] = True
+        return out
     except (QueryError, NotReadOnly) as exc:
         out['error'] = str(exc)
         return out
@@ -214,3 +220,37 @@ def run_step(project, connection_id, sql, variables=None, checks=None, test_valu
     out['ok'] = not problems and all(c['ok'] for c in out['checks'])
     out['passed'] = sum(1 for c in out['checks'] if c['ok'])
     return out
+
+
+def _resolve(project, connection_id, sql, test_values):
+    """(connection, filled SQL) for a statement typed in the Studio; raises QueryError with a message to show."""
+    values = dict(project_values(project))
+    values.update({k: v for k, v in (test_values or {}).items() if v not in (None, '')})
+    filled, missing = fill(sql, values)
+    if missing:
+        raise QueryError('No value for ' + ', '.join('{{' + m + '}}' for m in missing) +
+                         '. Add it on the Variables screen, or type a test value.')
+    return pick_connection(project, connection_id, filled), filled
+
+
+def export_rows(project, connection_id, sql, test_values=None, user=None, limit=None):
+    """(connection, result) of a query for a file download: the whole answer (up to the export limit), read-only."""
+    from .export import EXPORT_LIMIT
+    conn, filled = _resolve(project, connection_id, sql, test_values)
+    if not is_query(filled):
+        raise QueryError('Only a query that returns rows can be exported.')
+    return conn, run_sql(conn, filled, limit=limit or EXPORT_LIMIT, user=user, source='export')
+
+
+def explain_step(project, connection_id, sql, test_values=None, user=None):
+    """{ok, error, database, plan} - how the database would run the SELECT (it is not run)."""
+    out = {'ok': False, 'error': '', 'database': '', 'plan': None}
+    try:
+        conn, filled = _resolve(project, connection_id, sql, test_values)
+        out['database'] = conn.name
+        out['plan'] = explain_plan.explain(conn, filled, user=user)
+        out['ok'] = True
+    except (QueryError, NotReadOnly) as exc:
+        out['error'] = str(exc)
+    return out
+

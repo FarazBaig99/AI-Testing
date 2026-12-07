@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Performance Engineering &amp; Testing{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<style>
+  .kpi{border:1px solid #e2e8f0;border-radius:8px;background:#fff;padding:12px 14px;height:100%}
+  .kpi .l{font-size:.72rem;color:#64748b;text-transform:uppercase;letter-spacing:.03em}
+  .kpi .v{font-size:1.15rem;font-weight:700;color:#94a3b8}
+  .kpi .s{font-size:.72rem;color:#94a3b8}
+  .stp{display:flex;gap:10px;align-items:flex-start;padding:7px 0;border-bottom:1px solid #f1f5f9;font-size:.86rem}
+  .stp:last-child{border:0}.stp .n{width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:.72rem;font-weight:700;flex:none}
+  .stp .done{background:#16a34a;color:#fff}.stp .todo{background:#fff;color:#d97706;border:2px solid #d97706}.stp .later{background:#e2e8f0;color:#64748b}
+</style>
+<div class="pf">
+  {% include "perftesting/_head.html" with subtitle="Plan targets, model real user traffic, run tests and find the bottleneck." %}
+  {% if not project %}
+    <div class="panel text-center text-muted py-5">Create a project first.</div>
+  {% else %}
+  {% include "perftesting/_nav.html" %}
+
+  {% if latest %}
+  <div class="alert alert-success small">
+    <i class="bi bi-check-circle"></i> Numbers below are from the latest finished test, <a href="{% url 'perf_run' latest.pk %}">run #{{ latest.pk }} ({{ latest.plan_name }})</a>.
+    Anything that was not measured (server CPU and memory, database time, comparison with a baseline) stays <b>Not available</b>.
+  </div>
+  {% else %}
+  <div class="alert alert-info small">
+    <i class="bi bi-info-circle"></i> <b>No performance test has run yet.</b> Save a plan in <a href="{% url 'perf_quick' %}?project={{ project.pk }}">Guided Test</a> and run it.
+    Until then a metric shows <b>Not available</b>, never 0 and never Passed.
+  </div>
+  {% endif %}
+
+  <div class="row g-3 mb-3">
+    <div class="col-md-4"><div class="kpi"><div class="l">Targets defined</div><div class="v text-dark">{{ targets_total }}</div>
+      <div class="s">{{ targets_approved }} approved &middot; <a href="{% url 'perf_targets' %}?project={{ project.pk }}">Targets &amp; SLAs</a></div></div></div>
+    <div class="col-md-4"><div class="kpi"><div class="l">Workload models</div><div class="v text-dark">{{ workloads_total }}</div>
+      <div class="s"><a href="{% url 'perf_workloads' %}?project={{ project.pk }}">Workload Models</a></div></div></div>
+    <div class="col-md-4"><div class="kpi"><div class="l">Test runs</div><div class="v text-dark">{{ runs_total }}</div><div class="s"><a href="{% url 'perf_runs' %}?project={{ project.pk }}">Runs &amp; Results</a></div></div></div>
+  </div>
+
+  <h6 class="mb-2">Key indicators</h6>
+  <div class="row g-2 mb-4">
+    {% for k in kpis %}
+    <div class="col-6 col-md-4 col-lg-3"><div class="kpi"><div class="l">{{ k.label }}</div>
+      {% if k.value %}<div class="v text-dark">{{ k.value }}</div><div class="s">Latest run</div>{% else %}<div class="v">Not available</div><div class="s">Not evaluated{% if not has_runs %}: no run yet{% endif %}</div>{% endif %}</div></div>
+    {% endfor %}
+  </div>
+
+  <div class="row g-3">
+    <div class="col-lg-7">
+      <div class="panel">
+        <h6><i class="bi bi-list-check text-success"></i> Performance test lifecycle</h6>
+        {% for text, state, note in steps %}
+        <div class="stp"><span class="n {{ state }}">{% if state == 'done' %}<i class="bi bi-check-lg"></i>{% else %}{{ forloop.counter }}{% endif %}</span>
+          <div><div class="fw-semibold">{{ text }}</div><div class="text-muted small">{{ note }}</div></div></div>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="col-lg-5">
+      <div class="panel">
+        <h6><i class="bi bi-signpost-split text-success"></i> What comes next</h6>
+        <ol class="small mb-0 ps-3">
+          <li><b>Now:</b> dashboard, requirements and SLAs, workload models.</li>
+          <li><b>Now too:</b> Guided Test runs with k6, with live and step-by-step results.</li>
+          <li>Stress, spike, soak, scalability and capacity profiles.</li>
+          <li>Live monitoring, API performance and baseline comparison.</li>
+          <li>Database, infrastructure, UI and integration monitoring.</li>
+          <li>CI/CD, regression and quality gates.</li>
+          <li>Bottleneck analysis, reports and AI assistance.</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

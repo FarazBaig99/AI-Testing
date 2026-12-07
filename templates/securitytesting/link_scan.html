@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Security - Broken Links result{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<style>
+  .rt td,.rt th{font-size:.8rem;vertical-align:top;word-break:break-all}
+  .st{display:inline-block;padding:1px 8px;border-radius:10px;font-size:.72rem;font-weight:700;color:#fff;background:#dc2626}
+  .st.ok{background:#16a34a}.st.mid{background:#d97706}
+</style>
+<div class="pf">
+  {% include "securitytesting/_head.html" with subtitle="Every link found while walking the application." %}
+  {% include "securitytesting/_nav.html" %}
+  <div class="panel mb-3">
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <a href="{% url 'sec_links' %}?project={{ project.pk }}" class="btn btn-sm btn-light border"><i class="bi bi-arrow-left"></i></a>
+      <h6 class="mb-0">{{ scan.start_url }}</h6>
+      <span class="badge bg-{% if scan.status == 'Completed' %}success{% elif scan.running %}primary{% elif scan.status == 'Failed' %}danger{% else %}secondary{% endif %}">{{ scan.status }}</span>
+      <span class="ms-auto d-flex gap-2">
+        {% if scan.running %}<form method="post" action="{% url 'sec_link_stop' scan.pk %}">{% csrf_token %}<button class="btn btn-sm btn-outline-danger">Stop</button></form>
+        {% else %}<form method="post" action="{% url 'sec_link_delete' scan.pk %}" onsubmit="return confirm('Delete this result?')">{% csrf_token %}<button class="btn btn-sm btn-light border text-danger"><i class="bi bi-trash"></i></button></form>{% endif %}
+      </span>
+    </div>
+    <div class="small text-muted mt-1">
+      Started {{ scan.started_at|date:"d M Y H:i" }}{% if scan.finished_at %}, finished {{ scan.finished_at|date:"H:i" }}{% endif %}
+      &middot; user: {{ scan.username|default:"not logged in" }}{% if scan.logged_in %} (login worked){% endif %}
+    </div>
+    {% if scan.running %}<div class="small mt-2"><span class="spinner-border spinner-border-sm"></span> Checking&hellip; <span class="text-muted">{{ scan.current }}</span></div>{% endif %}
+    {% if scan.message %}<div class="alert alert-{% if scan.status == 'Failed' %}danger{% else %}warning{% endif %} small py-2 mt-2 mb-0">{{ scan.message }}</div>{% endif %}
+    <div class="row g-2 mt-2 text-center">
+      <div class="col-4 col-md-2"><div class="border rounded p-2"><div class="fw-bold fs-5">{{ scan.pages }}</div><small class="text-muted">pages opened</small></div></div>
+      <div class="col-4 col-md-2"><div class="border rounded p-2"><div class="fw-bold fs-5">{{ scan.links }}</div><small class="text-muted">links found</small></div></div>
+      <div class="col-4 col-md-2"><div class="border rounded p-2"><div class="fw-bold fs-5" style="color:{% if scan.broken %}#dc2626{% else %}#16a34a{% endif %}">{{ scan.broken }}</div><small class="text-muted">broken</small></div></div>
+    </div>
+  </div>
+
+  {% if not scan.running %}
+  <ul class="nav nav-pills small mb-2">
+    <li class="nav-item"><a class="nav-link py-1 {% if show == 'broken' %}active{% endif %}" href="?show=broken">Broken ({{ counts.broken }})</a></li>
+    <li class="nav-item"><a class="nav-link py-1 {% if show == 'redirect' %}active{% endif %}" href="?show=redirect">Redirected ({{ counts.redirect }})</a></li>
+    <li class="nav-item"><a class="nav-link py-1 {% if show == 'skipped' %}active{% endif %}" href="?show=skipped">Not opened ({{ counts.skipped }})</a></li>
+    <li class="nav-item"><a class="nav-link py-1 {% if show == 'ok' %}active{% endif %}" href="?show=ok">Working</a></li>
+    <li class="nav-item"><a class="nav-link py-1 {% if show == 'all' %}active{% endif %}" href="?show=all">All ({{ counts.all }})</a></li>
+  </ul>
+  <div class="panel p-0">
+    <table class="table table-sm mb-0 rt">
+      <thead><tr><th style="width:70px">Result</th><th>Link</th><th>Problem</th><th>Found on</th><th>Times</th></tr></thead>
+      <tbody>
+      {% for r in rows %}<tr>
+        <td>{% if r.skipped %}<span class="st mid">skip</span>{% elif r.broken %}<span class="st">{{ r.status_code|default:"ERR" }}</span>{% else %}<span class="st ok">{{ r.status_code|default:"-" }}</span>{% endif %}</td>
+        <td><a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">{{ r.url }}</a>{% if r.text %}<div class="text-muted">"{{ r.text }}"</div>{% endif %}<div class="text-muted">{{ r.kind }}</div></td>
+        <td>{% if r.skipped %}{{ r.skipped }}{% elif r.broken %}{{ r.reason }}{% elif r.redirected_to %}Redirects to {{ r.redirected_to }}{% endif %}</td>
+        <td>{{ r.found_on }}</td><td>{{ r.count }}</td></tr>
+      {% empty %}<tr><td colspan="5" class="text-muted p-3">{% if show == 'broken' %}No broken link found{% if scan.status == 'Failed' %} (the check failed, see the message above){% endif %}.{% else %}Nothing in this list.{% endif %}</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if truncated %}<div class="small text-muted mt-1">Only the first 1000 rows are shown.</div>{% endif %}
+  {% else %}<script>setTimeout(() => location.reload(), 2500);</script>{% endif %}
+</div>
+{% endblock %}

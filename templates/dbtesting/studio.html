@@ -33,6 +33,11 @@
   .ent{display:grid;grid-template-columns:1.2fr 1.2fr 60px auto auto;gap:6px;align-items:center;margin-bottom:6px}
   .ent.chk{grid-template-columns:1.1fr 56px 1.2fr 1.2fr auto}
   .ok-b{color:#16a34a}.bad-b{color:#dc2626}
+  #tabBar{display:flex;gap:2px;overflow-x:auto;border-bottom:1px solid #e2e8f0;margin-bottom:10px}
+  .qt{display:flex;align-items:center;gap:6px;padding:6px 10px;border:1px solid transparent;border-bottom:0;border-radius:6px 6px 0 0;cursor:pointer;font-size:.82rem;white-space:nowrap;color:#475569}
+  .qt.on{background:#fff;border-color:#e2e8f0;color:#0f172a;font-weight:600;margin-bottom:-1px}
+  .qt:hover{background:#f1f5f9}.qt .x{color:#94a3b8;font-size:.7rem}.qt .x:hover{color:#dc2626}
+  .plan{background:#0f172a;color:#e2e8f0;border-radius:6px;padding:10px 12px;font:12px/1.45 Consolas,Menlo,monospace;white-space:pre;overflow:auto;max-height:380px}
 </style>
 <div class="pf">
   <div class="pf-head mb-3 d-flex flex-wrap align-items-center gap-3">
@@ -64,7 +69,7 @@
       <div class="small text-muted" id="stepHint"></div>
       <div id="explorer"></div>
     </div>
-    <div id="editor"></div>
+    <div style="min-width:0"><div id="tabBar"></div><div id="editor"></div></div>
   </div>
   {% endif %}
 </div>
@@ -79,7 +84,7 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
 (function () {
   const PROJECT = DBS.project;
   const CSRF = DBS.csrf;
-  const URLS = {data: DBS.data, run: DBS.run, saveStep: DBS.saveStep, reorder: DBS.reorder,
+  const URLS = {explain: '/database-testing/studio/explain/', export: '/database-testing/studio/export/', data: DBS.data, run: DBS.run, saveStep: DBS.saveStep, reorder: DBS.reorder,
                 del: id => '/database-testing/studio/steps/' + id + '/delete/',
                 schema: (id, refresh) => '/database-testing/studio/schema/' + id + '/' + (refresh ? '?refresh=1' : '')};
   const KEYWORDS = ['select','from','where','and','or','not','in','like','between','is','null','join','left','right','inner','outer','full','on','group by','order by','having','limit','fetch first','rows only','distinct','count','sum','min','max','avg','case','when','then','else','end','as','union','union all','exists','asc','desc','with','offset','coalesce','nvl','trim','upper','lower','substr','to_char','to_date','cast'];
@@ -107,8 +112,38 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
     document.body.append(t); setTimeout(() => t.remove(), 2600);
   }
 
+  // ---------- query tabs (the steps that are open; closing a tab does not delete the step) ----------
+  const TAB_KEY = 'bn.db.tabs.' + PROJECT;
+  let openIds = [];
+  function loadTabs() { try { return JSON.parse(localStorage.getItem(TAB_KEY) || '[]'); } catch (e) { return []; } }
+  function saveTabs() { try { localStorage.setItem(TAB_KEY, JSON.stringify(openIds)); } catch (e) {} }
+  function syncTabs() {
+    openIds = openIds.filter(id => S.steps.some(s => s.id === id));
+    if (cur && !openIds.includes(cur.id)) openIds.push(cur.id);
+    saveTabs(); renderTabs();
+  }
+  function renderTabs() {
+    const bar = $('#tabBar'); if (!bar) return; bar.innerHTML = '';
+    openIds.forEach(id => {
+      const st = S.steps.find(x => x.id === id); if (!st) return;
+      bar.append(h('div', {class: 'qt' + (cur && cur.id === id ? ' on' : ''), title: st.name, onclick: () => { if (!cur || cur.id !== id) { collect && cur && $('#sql') && collect(); select(id); } }},
+        h('i', {class: 'bi bi-terminal'}), st.name.length > 22 ? st.name.slice(0, 21) + '…' : st.name,
+        h('i', {class: 'bi bi-x-lg x', title: 'Close tab', onclick: e => { e.stopPropagation(); closeTab(id); }})));
+    });
+    bar.append(h('div', {class: 'qt', title: 'New step', onclick: newStep}, h('i', {class: 'bi bi-plus-lg'})));
+  }
+  function closeTab(id) {
+    const i = openIds.indexOf(id); openIds = openIds.filter(x => x !== id);
+    if (cur && cur.id === id) {
+      const nextId = openIds[Math.min(i, openIds.length - 1)];
+      cur = S.steps.find(x => x.id === nextId) || null; lastRun = null;
+      renderSteps(); renderEditor(); loadTables();
+    } else { saveTabs(); renderTabs(); }
+  }
+
   // ---------- steps list (rename, drag) ----------
   function renderSteps() {
+    syncTabs();
     const list = $('#stepList'); list.innerHTML = '';
     $('#stepHint').textContent = S.steps.length ? 'Drag the grip to reorder. Double-click a name to rename.' : 'No steps yet. Press New step.';
     let dragId = null;
@@ -185,7 +220,7 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
   // ---------- editor ----------
   function renderEditor() {
     const root = $('#editor'); root.innerHTML = '';
-    if (!cur) { root.append(h('div', {class: 'panel text-center text-muted py-5'}, 'Add a database step to start.')); return; }
+    if (!cur) { root.append(h('div', {class: 'panel text-center text-muted py-5'}, S.steps.length ? 'Open a step from the list, or press New step.' : 'Add a database step to start.')); return; }
     if (!S.connections.length) root.append(h('div', {class: 'alert alert-warning small'}, 'No database is connected to this project yet. Use the Databases button above.'));
     const dbSel = h('select', {class: 'form-select form-select-sm', style: 'max-width:230px', onchange: async () => {
       cur.connection = dbSel.value === 'all' ? 'all' : +dbSel.value; renderSteps(); await loadTables(); }},
@@ -213,6 +248,7 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
         h('small', {class: 'text-muted', id: 'tableCount'}, tables.length + ' tables'),
         h('span', {class: 'ms-auto d-flex gap-2'},
           h('button', {class: 'btn btn-sm btn-outline-pf', onclick: () => run(false)}, h('i', {class: 'bi bi-play'}), ' Run query'),
+          h('button', {class: 'btn btn-sm btn-light border', title: 'Show how the database would run this SELECT, without running it', onclick: explain}, h('i', {class: 'bi bi-diagram-2'}), ' Explain'),
           h('button', {class: 'btn btn-sm btn-pf', title: 'Run and write the variables that have Keep ticked into the project Variables', onclick: () => run(true)}, h('i', {class: 'bi bi-play-fill'}), ' Run & save variables'),
           h('button', {class: 'btn btn-sm btn-light border', onclick: async () => { collect(); if (await persist(cur)) renderSteps(); }}, h('i', {class: 'bi bi-floppy'}), ' Save step'),
           h('button', {class: 'btn btn-sm btn-light border', title: 'Save this SELECT as a scheduled Data Quality query', onclick: saveAsQuality}, h('i', {class: 'bi bi-shield-check'}), ' Save as Data Quality'))),
@@ -347,7 +383,12 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
     if (!/^\s*[(]*\s*(select|with|show|explain|describe|desc|values)\b/i.test(cur.sql) && !(conn && conn.read_only) &&
         !confirm('This statement can change data or structure' + (conn ? ' in "' + conn.name + '"' : '') + '. Run it?')) return;
     out.replaceChildren(h('div', {class: 'text-muted small'}, 'Running...'));
-    const r = await api(URLS.run, {project: PROJECT, connection: cur.connection, sql: cur.sql, variables: cur.variables, checks: cur.checks, test_values: cur.test_values, commit});
+    const body = {project: PROJECT, connection: cur.connection, sql: cur.sql, variables: cur.variables, checks: cur.checks, test_values: cur.test_values, commit};
+    let r = await api(URLS.run, body);
+    if (r.needs_confirm) {              // the server's policy found the statement risky: ask, then run it with confirmation
+      if (!confirm(r.error)) { out.replaceChildren(h('div', {class: 'alert alert-warning small mb-0'}, 'Not run: ' + r.error)); return; }
+      r = await api(URLS.run, Object.assign({confirm: true}, body));
+    }
     lastRun = r;
     if (commit) { const d = await api(URLS.data); if (d.ok) S.variables = d.variables; }
     renderResult(r, commit); renderCards();
@@ -365,10 +406,33 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
       h('b', {}, r.database), r.checks.length ? '  ·  ' + r.passed + '/' + r.checks.length + ' checks passed' : '',
       commit && r.saved.length ? '  ·  saved to Variables: ' + r.saved.join(', ') : ''));
     r.problems && r.problems.forEach(p => out.append(h('div', {class: 'small text-danger'}, p)));
+    out.append(h('div', {class: 'd-flex align-items-center gap-2 mb-2'}, h('span', {class: 'small text-muted'}, 'Download the whole answer:'),
+      h('button', {class: 'btn btn-sm btn-light border', title: 'Opens in Excel', onclick: () => exportFile('csv')}, h('i', {class: 'bi bi-filetype-csv'}), ' CSV'),
+      h('button', {class: 'btn btn-sm btn-light border', onclick: () => exportFile('json')}, h('i', {class: 'bi bi-filetype-json'}), ' JSON')));
     const head = h('tr', {}, h('th', {class: 'rn'}, '#'), res.columns.map(c => h('th', {}, c)));
     const body = res.rows.map((row, ri) => h('tr', {}, h('td', {class: 'rn'}, ri + 1), row.map((v, ci) =>
       h('td', {title: 'Click for options', onclick: e => cellMenu(e, res.columns[ci], ri + 1, v)}, v === null ? h('i', {class: 'text-muted'}, 'NULL') : String(v)))));
     out.append(h('div', {class: 'grid-wrap'}, h('table', {class: 'table table-sm table-hover mb-0'}, h('thead', {}, head), h('tbody', {}, body))));
+  }
+  async function exportFile(format) {
+    collect();
+    const resp = await fetch(URLS.export, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': CSRF},
+      body: JSON.stringify({project: PROJECT, connection: cur.connection, sql: cur.sql, test_values: cur.test_values, format, name: cur.name})});
+    if (!resp.ok) { let m = 'Could not export.'; try { m = (await resp.json()).error || m; } catch (e) {} toast(m, true); return; }
+    const blob = await resp.blob(), a = h('a', {href: URL.createObjectURL(blob), download: (resp.headers.get('Content-Disposition') || '').replace(/.*filename="?([^"]+)"?.*/, '$1') || 'export.' + format});
+    document.body.append(a); a.click(); a.remove();
+    toast('Exported ' + resp.headers.get('X-Export-Rows') + ' row(s)' + (resp.headers.get('X-Export-Truncated') === '1' ? ' (the first 50,000)' : '') + '.');
+  }
+  async function explain() {
+    collect(); const out = $('#out');
+    out.replaceChildren(h('div', {class: 'text-muted small'}, 'Asking the database for its plan...'));
+    const r = await api(URLS.explain, {project: PROJECT, connection: cur.connection, sql: cur.sql, test_values: cur.test_values});
+    out.innerHTML = '';
+    if (!r.ok) { out.append(h('div', {class: 'alert alert-danger small mb-0'}, h('i', {class: 'bi bi-x-circle-fill'}), ' ', r.error || 'Could not get the plan.')); return; }
+    out.append(h('div', {class: 'small text-muted mb-1'}, 'Plan on ', h('b', {}, r.database), ' in ' + r.plan.ms + ' ms. The query was not run.'));
+    if (r.plan.columns.length <= 1) out.append(h('div', {class: 'plan'}, r.plan.text || '(empty plan)'));
+    else out.append(h('div', {class: 'grid-wrap'}, h('table', {class: 'table table-sm mb-0'}, h('thead', {}, h('tr', {}, r.plan.columns.map(c => h('th', {}, c)))),
+      h('tbody', {}, r.plan.rows.map(row => h('tr', {}, row.map(v => h('td', {}, v === null ? 'NULL' : String(v)))))))));
   }
   function cellMenu(e, column, row, value) {
     document.querySelectorAll('.pop').forEach(p => p.remove());
@@ -502,7 +566,7 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
   $('#newStep').addEventListener('click', newStep);
   api(URLS.data).then(async d => {
     if (!d.ok) { $('#editor').textContent = d.error || 'Could not load.'; return; }
-    S = d; cur = S.steps[0] || null; renderSteps(); renderEditor(); renderExplorer(); await loadTables();
+    S = d; openIds = loadTabs(); cur = S.steps.find(x => x.id === openIds[0]) || S.steps[0] || null; renderSteps(); renderEditor(); renderExplorer(); await loadTables();
   });
 })();
 </script>

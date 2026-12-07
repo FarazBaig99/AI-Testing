@@ -187,12 +187,16 @@ class SessionRunner(threading.Thread):
                 poller.close()
         for text, fix in problems:                  # with All databases the others are still watched
             self.emit('info', {'text': text, 'fix': fix})
-        if not ready:
-            raise QmError(' '.join(t for t, _ in problems) or 'There is no database to watch.')
+        if not ready and not problems:
+            raise QmError('There is no database to watch.')
         self.pollers = ready
         self.driver.start(session.app_url, self.emit)
-        self.emit('info', {'text': 'Watching ' + ', '.join(p.c.name for p in ready) + '. Log in to the application in the '
-                                   'browser window and use it as normal.'})
+        if ready:
+            self.emit('info', {'text': 'Watching ' + ', '.join(p.c.name for p in ready) + '. Log in to the application in '
+                                       'the browser window and use it as normal.'})
+        else:       # the browser half still works: UI actions and API calls are recorded, SQL is not
+            self.emit('info', {'text': 'Browser only: no database can be read yet, so UI actions and API calls are '
+                                       'recorded but not the SQL behind them. Fix the grant above, then start a new session.'})
         self._set(status='running')
         last_poll = 0.0
         while not self.stop_flag.is_set() and self.driver.alive():

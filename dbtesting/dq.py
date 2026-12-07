@@ -53,7 +53,7 @@ def run_rule(rule, trigger='manual', send=True):
     run = DqRun(rule=rule, trigger=trigger)
     try:
         check_readonly(rule.sql)                       # a quality rule only ever looks, whatever the connection allows
-        result = run_sql(rule.connection, rule.sql, limit=RUN_LIMIT)
+        result = run_sql(rule.connection, rule.sql, limit=RUN_LIMIT, source='dq')
         run.status, run.violations = evaluate(rule, result)
         if run.status == 'error':
             run.error = 'The first value of the answer is not a number.'

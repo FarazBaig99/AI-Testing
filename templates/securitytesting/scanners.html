@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Security - Scanners{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<div class="pf">
+  {% include "securitytesting/_head.html" with subtitle="Built-in scanners: nothing to install. Every scan needs an authorized target and records what it really checked." %}
+  {% if not project %}
+    <div class="panel text-center text-muted py-5">Create a project first.</div>
+  {% else %}
+  {% include "securitytesting/_nav.html" %}
+  {% if not web_targets and not host_targets and not repo_targets %}
+    <div class="alert alert-warning small">No authorized target yet. Add a target (web application, server or source folder) under <a href="{% url 'sec_entity' 'targets' %}?project={{ project.pk }}">Planning &gt; Scope &amp; Targets</a>, write its authorization record and authorize it.{% if unauthorized %} {{ unauthorized }} target(s) exist but are not authorized.{% endif %}</div>
+  {% endif %}
+  <div class="row g-3 mb-3">
+    <div class="col-lg-4"><form method="post" action="{% url 'sec_scan_start' %}" class="panel h-100" autocomplete="off">
+      {% csrf_token %}<input type="hidden" name="project" value="{{ project.pk }}"><input type="hidden" name="kind" value="web">
+      <div class="fw-semibold"><i class="bi bi-globe2"></i> Web security scan</div>
+      <div class="small text-muted mb-2">Headers, cookies, TLS certificate, forms, mixed content, exposed files (.git, .env, backups), error pages, CORS. Optional active probes for reflected input, SQL errors and open redirects.</div>
+      <select name="target" class="form-select form-select-sm mb-1" required><option value="">Authorized web target</option>{% for t in web_targets %}<option value="{{ t.pk }}">{{ t.name }} ({{ t.environment }})</option>{% endfor %}</select>
+      <input name="extra" class="form-control form-control-sm mb-1" placeholder="Other address on the same host (optional)">
+      <div class="d-flex gap-1 mb-1"><input name="username" class="form-control form-control-sm" placeholder="User (optional)"><input name="password" type="password" class="form-control form-control-sm" placeholder="Password" autocomplete="new-password"></div>
+      <input name="login_url" class="form-control form-control-sm mb-1" placeholder="Login page (if not the start page)">
+      <label class="small d-block"><input type="checkbox" name="active"> active probes (harmless marker / quote in parameters)</label>
+      <label class="small d-block"><input type="checkbox" name="insecure"> ignore certificate errors</label>
+      <label class="small d-block mt-1"><input type="checkbox" name="permission"> the owner allows this scan</label>
+      <button class="btn btn-sm btn-pf mt-2">Start</button></form></div>
+    <div class="col-lg-4"><form method="post" action="{% url 'sec_scan_start' %}" class="panel h-100">
+      {% csrf_token %}<input type="hidden" name="project" value="{{ project.pk }}"><input type="hidden" name="kind" value="ports">
+      <div class="fw-semibold"><i class="bi bi-hdd-network"></i> Port &amp; service scan</div>
+      <div class="small text-muted mb-2">Which TCP ports answer, with their banner, and which of them should not be reachable (databases, Telnet, RDP, SMB, Redis, Docker API ...).</div>
+      <select name="target" class="form-select form-select-sm mb-1" required><option value="">Authorized host target</option>{% for t in host_targets %}<option value="{{ t.pk }}">{{ t.name }} ({{ t.environment }})</option>{% endfor %}</select>
+      <input name="extra" class="form-control form-control-sm mb-1" placeholder="Ports: empty = common ports, or 22,80,8000-8100">
+      <label class="small d-block mt-1"><input type="checkbox" name="permission"> the owner allows this scan</label>
+      <button class="btn btn-sm btn-pf mt-2">Start</button></form></div>
+    <div class="col-lg-4"><form method="post" action="{% url 'sec_scan_start' %}" class="panel h-100">
+      {% csrf_token %}<input type="hidden" name="project" value="{{ project.pk }}"><input type="hidden" name="kind" value="source">
+      <div class="fw-semibold"><i class="bi bi-code-slash"></i> Source code scan</div>
+      <div class="small text-muted mb-2">Hard-coded secrets (keys, tokens, passwords), insecure code patterns (Python, JS, PHP, Java, C#) and vulnerable dependencies.</div>
+      <select name="target" class="form-select form-select-sm mb-1" required><option value="">Authorized repository target (folder)</option>{% for t in repo_targets %}<option value="{{ t.pk }}">{{ t.name }}</option>{% endfor %}</select>
+      <input name="extra" class="form-control form-control-sm mb-1" placeholder="Sub-folder (optional)">
+      <label class="small d-block"><input type="checkbox" name="online"> look up vulnerabilities on OSV.dev (sends package names and versions only)</label>
+      <label class="small d-block mt-1"><input type="checkbox" name="permission"> the owner allows this scan</label>
+      <button class="btn btn-sm btn-pf mt-2">Start</button></form></div>
+  </div>
+  <div class="row g-3 mb-3">
+    <div class="col-lg-6"><form method="post" action="{% url 'sec_scan_start' %}" class="panel h-100" autocomplete="off">
+      {% csrf_token %}<input type="hidden" name="project" value="{{ project.pk }}"><input type="hidden" name="kind" value="sqli">
+      <div class="fw-semibold"><i class="bi bi-database-exclamation"></i> SQL injection tester</div>
+      <div class="small text-muted mb-2">Crawls the authorized web target and tries every query parameter it finds with three independent techniques: error-based, boolean-based and time-based. Every request is GET; nothing is written. Deeper than the quick check inside the web scan.</div>
+      <select name="target" class="form-select form-select-sm mb-1" required><option value="">Authorized web target</option>{% for t in web_targets %}<option value="{{ t.pk }}">{{ t.name }} ({{ t.environment }})</option>{% endfor %}</select>
+      <input name="extra" class="form-control form-control-sm mb-1" placeholder="Other address on the same host (optional)">
+      <div class="d-flex gap-1 mb-1"><input name="username" class="form-control form-control-sm" placeholder="User (optional)"><input name="password" type="password" class="form-control form-control-sm" placeholder="Password" autocomplete="new-password"></div>
+      <input name="login_url" class="form-control form-control-sm mb-1" placeholder="Login page (if not the start page)">
+      <label class="small d-block"><input type="checkbox" name="insecure"> ignore certificate errors</label>
+      <label class="small d-block mt-1"><input type="checkbox" name="permission"> the owner allows this scan</label>
+      <button class="btn btn-sm btn-pf mt-2">Start</button></form></div>
+    <div class="col-lg-6"><div class="panel h-100">
+      <div class="fw-semibold"><i class="bi bi-arrow-left-right"></i> Repeater</div>
+      <div class="small text-muted mb-2">Build one request by hand (method, headers, body), send it to an authorized target, read the full response, then change it and send again - the manual, Burp-Repeater-style way to try an injection or any other payload yourself.</div>
+      <a href="{% url 'sec_repeater' %}?project={{ project.pk }}" class="btn btn-sm btn-light border"><i class="bi bi-arrow-left-right"></i> Open Repeater</a>
+    </div></div>
+  </div>
+  <div class="small text-muted mb-3">These scanners are lighter than dedicated products such as Burp Suite, Nessus or Metasploit: they find common, well-known problems and report each check as pass, fail or not run. Passing every check does not prove the system is secure. An automated SQL injection result is a strong indication, not proof: confirm it in Repeater before treating it as certain.</div>
+
+  <div class="panel p-0">
+    <div class="px-3 pt-2 fw-semibold small">Scans</div>
+    <table class="table table-sm mb-0 small">
+      <thead><tr><th>Started</th><th>Scanner</th><th>Where</th><th>Status</th><th>Passed</th><th>Failed</th><th>Not run</th><th>New findings</th></tr></thead>
+      <tbody>{% for s in scans %}<tr>
+        <td class="text-nowrap"><a href="{% url 'sec_scan' s.pk %}">{{ s.started_at|date:"d M Y H:i" }}</a></td><td>{{ s.kind_name }}</td><td>{{ s.location }}</td><td>{{ s.status }}</td>
+        <td>{{ s.counts.pass }}</td><td>{{ s.counts.fail }}</td><td>{{ s.counts.notrun }}</td><td>{{ s.created_findings }}</td></tr>
+      {% empty %}<tr><td colspan="8" class="text-muted p-3">No scan has been run.</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,155 @@
+{% extends "base.html" %}
+{% block title %}Performance - Guided Test{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<style>
+  .stp{display:flex;gap:10px;align-items:center;margin-bottom:8px}
+  .stp .n{width:26px;height:26px;border-radius:50%;background:#059669;color:#fff;font-weight:700;font-size:.8rem;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+  .kc{border:2px solid #e2e8f0;border-radius:10px;padding:10px 12px;cursor:pointer;height:100%;background:#fff}
+  .kc:hover{border-color:#a7f3d0}.kc.on{border-color:#059669;background:#ecfdf5}
+  .kc .t{font-weight:700}.kc .d{font-size:.78rem;color:#475569}.kc .w{font-size:.74rem;color:#065f46;margin-top:3px}
+  .bar{height:16px;background:#059669;border-radius:3px;min-width:4px}
+  .srow{display:grid;grid-template-columns:56px 100px 100px 1.4fr 1fr 30px;gap:8px;align-items:center;margin-bottom:5px}
+  .chip{display:inline-block;background:#f1f5f9;border-radius:10px;padding:1px 9px;font-size:.74rem;margin-right:4px}
+  .plan{border:1px solid #e2e8f0;border-radius:8px;background:#fff;padding:12px 14px;margin-bottom:10px}
+  .mini{display:flex;align-items:flex-end;gap:3px;height:42px}
+  .mini span{flex:1;background:#059669;border-radius:2px 2px 0 0;min-width:6px}
+</style>
+<div class="pf">
+  {% include "perftesting/_head.html" with subtitle="No technical knowledge needed: enter a URL, choose the kind of test, and set the load for each step." %}
+  {% if not project %}
+    <div class="panel text-center text-muted py-5">Create a project first.</div>
+  {% else %}
+  {% include "perftesting/_nav.html" %}
+
+  <form method="post" action="{% url 'perf_quick_save' %}" class="panel mb-3" id="qForm">
+    {% csrf_token %}<input type="hidden" name="project" value="{{ project.pk }}"><input type="hidden" name="id" id="qId">
+    <h6 id="qTitle" class="mb-3">New guided test</h6>
+
+    <div class="stp"><span class="n">1</span><b>What do you want to test?</b></div>
+    <div class="row g-2 mb-3">
+      <div class="col-md-3"><label class="form-label small mb-0">Name of this test</label><input name="name" id="qName" class="form-control form-control-sm" maxlength="150" required placeholder="Home page stress test"></div>
+      <div class="col-md-6"><label class="form-label small mb-0">URL (page or service address)</label><input name="url" id="qUrl" class="form-control form-control-sm" maxlength="1000" required placeholder="https://qa-app.example.gov.pk/home"></div>
+      <div class="col-md-3"><label class="form-label small mb-0">Request type</label>
+        <select name="method" id="qMethod" class="form-select form-select-sm">{% for m in methods %}<option>{{ m }}</option>{% endfor %}</select>
+        <div class="form-text" style="margin-top:1px">Leave GET to just open the page.</div></div>
+    </div>
+
+    <div class="stp"><span class="n">2</span><b>What kind of test?</b></div>
+    <input type="hidden" name="kind" id="qKind">
+    <div class="row g-2 mb-3" id="qKinds">
+      {% for key, label, icon, what, why in kinds %}
+      <div class="col-md"><div class="kc" data-kind="{{ key }}"><div class="t"><i class="bi {{ icon }}"></i> {{ label }}</div><div class="d">{{ what }}</div><div class="w">{{ why }}</div></div></div>
+      {% endfor %}
+    </div>
+
+    <div class="stp"><span class="n">3</span><b>How much load?</b></div>
+    <div class="row g-2 mb-1" id="qInputs">
+      <div class="col-6 col-md-3"><label class="form-label small mb-0">Maximum users</label><input type="number" min="1" id="qMax" class="form-control form-control-sm" placeholder="e.g. your highest expected"><div class="form-text" style="margin-top:1px">The most users at the same time.</div></div>
+      <div class="col-6 col-md-3" id="qNormalBox" style="display:none"><label class="form-label small mb-0">Normal users</label><input type="number" min="1" id="qNormal" class="form-control form-control-sm"><div class="form-text" style="margin-top:1px">Users on an ordinary day.</div></div>
+      <div class="col-6 col-md-3"><label class="form-label small mb-0">Number of steps</label><input type="number" min="1" max="50" id="qSteps" class="form-control form-control-sm"><div class="form-text" style="margin-top:1px">More steps = slower, gentler increase.</div></div>
+      <div class="col-6 col-md-3"><label class="form-label small mb-0">Seconds per step</label><input type="number" min="1" id="qSecs" class="form-control form-control-sm"><div class="form-text" style="margin-top:1px">How long each step lasts.</div></div>
+    </div>
+    <div class="row g-2 mb-1"><div class="col-6 col-md-3"><label class="form-label small mb-0">Wait between requests (seconds)</label><input type="number" min="0" max="3600" name="think_seconds" id="qThink" value="1" class="form-control form-control-sm"><div class="form-text" style="margin-top:1px">How long each user pauses before the next request. 0 = non-stop (heaviest).</div></div></div>
+    <div class="small text-danger mb-2" id="qErr"></div>
+
+    <div class="stp"><span class="n">4</span><b>Steps: what load goes in each step</b> <span class="small text-muted">(worked out from step 3: you can change any number)</span></div>
+    <div id="qRows" class="mb-1"></div>
+    <div class="small mb-3" id="qTotal"></div>
+
+    <div class="stp"><span class="n">5</span><b>Confirm and save</b></div>
+    <div class="row g-2">
+      <div class="col-md-8"><label class="form-label small mb-0">Note (optional)</label><input name="note" id="qNote" class="form-control form-control-sm" maxlength="500"></div>
+      <div class="col-12"><div class="form-check small"><input class="form-check-input" type="checkbox" name="permission" id="qPerm" value="1">
+        <label class="form-check-label" for="qPerm">I am allowed to put load on this URL. It is a test environment, not a live production system.</label></div></div>
+    </div>
+    <div class="mt-3 d-flex gap-2">
+      <button class="btn btn-sm btn-pf"><i class="bi bi-floppy"></i> Save test plan</button>
+      <button type="button" class="btn btn-sm btn-light border" id="qReset" style="display:none">Cancel edit</button>
+      <span class="small text-muted align-self-center">Save the plan, then press Run test on its card.</span>
+    </div>
+  </form>
+
+  {% for p in plans %}
+  <div class="plan">
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+      <b>{{ p.name }}</b><span class="text-muted small">v{{ p.version }}</span><span class="chip">{{ p.kind_name }}</span>
+      <span class="chip">{{ p.method }}</span><span class="small text-muted">{{ p.url }}</span>
+      {% with last=p.runs.first %}{% if last %}<a class="chip" href="{% url 'perf_run' last.pk %}">Last run #{{ last.pk }}: {{ last.status }}</a>{% else %}<span class="chip" style="background:#fef3c7">Not run yet</span>{% endif %}{% endwith %}
+      <span class="ms-auto">
+        <form method="post" action="{% url 'perf_run_start' p.pk %}" class="d-inline" onsubmit="return confirm('Start this test now? It will put real load on {{ p.url|escapejs }}.')">{% csrf_token %}<button class="btn btn-sm btn-pf"><i class="bi bi-play-fill"></i> Run test</button></form>
+        <button type="button" class="btn btn-sm btn-light border q-edit" data-p='{{ p.json_payload }}'><i class="bi bi-pencil"></i></button>
+        <form method="post" action="{% url 'perf_quick_delete' p.pk %}" class="d-inline" onsubmit="return confirm('Delete this test plan?')">{% csrf_token %}<button class="btn btn-sm btn-light border text-danger"><i class="bi bi-trash"></i></button></form>
+      </span>
+    </div>
+    <div class="small text-muted mt-1">{{ p.totals.steps }} step(s), up to <b>{{ p.totals.peak_users }}</b> users, about <b>{{ p.minutes }}</b> minute(s) in total.</div>
+    <div class="mini mt-2">{% for b in p.bars %}<span style="height:{{ b.pct }}%" title="Step {{ forloop.counter }}: {{ b.users }} users for {{ b.seconds }} s"></span>{% endfor %}</div>
+    <div class="small mt-1">{% for s in p.stages %}<span class="chip">Step {{ forloop.counter }}: {{ s.users }} users &middot; {{ s.seconds }} s</span>{% endfor %}</div>
+    {% if p.note %}<div class="small text-muted mt-1">{{ p.note }}</div>{% endif %}
+  </div>
+  {% empty %}
+  <div class="panel text-center text-muted py-4">No guided test yet. Fill the five steps above.</div>
+  {% endfor %}
+  {% endif %}
+</div>
+<script>
+(function () {
+  const $ = id => document.getElementById(id); if (!$('qForm')) return;
+  const STAGES_URL = "{% url 'perf_quick_stages' %}";
+  let timer = null;
+  function setKind(k) {
+    $('qKind').value = k; document.querySelectorAll('.kc').forEach(c => c.classList.toggle('on', c.dataset.kind === k));
+    $('qNormalBox').style.display = k === 'spike' ? '' : 'none';
+    $('qInputs').style.opacity = k === 'smoke' ? '.45' : '1';
+    ['qMax', 'qSteps', 'qNormal'].forEach(i => { $(i).disabled = k === 'smoke'; });
+    build();
+  }
+  function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+  function drawRows(stages) {
+    const box = $('qRows'); box.innerHTML = '';
+    const head = el('div', 'srow small text-muted'); ['Step', 'Users', 'Seconds', 'What happens', 'Load picture', ''].forEach(t => head.append(el('div', '', t))); box.append(head);
+    const peak = Math.max(1, ...stages.map(s => s.users));
+    stages.forEach((s, i) => {
+      const r = el('div', 'srow'), u = el('input', 'form-control form-control-sm'), t = el('input', 'form-control form-control-sm'), bar = el('div');
+      u.type = t.type = 'number'; u.min = t.min = '1'; u.name = 'stage_users'; t.name = 'stage_seconds'; u.value = s.users; t.value = s.seconds;
+      const paint = () => { const v = parseInt(u.value, 10) || 0; bar.innerHTML = ''; const b = el('div', 'bar'); b.style.width = Math.max(2, 100 * v / Math.max(peak, v)) + '%'; bar.append(b); total(); };
+      u.addEventListener('input', paint); t.addEventListener('input', paint);
+      const del = el('button', 'btn btn-sm btn-light border text-danger', '\u00d7'); del.type = 'button'; del.addEventListener('click', () => { r.remove(); renumber(); total(); });
+      r.append(el('b', 'stepn small', 'Step ' + (i + 1)), u, t, el('div', 'small text-muted', s.label || ''), bar, del);
+      paint(); box.append(r);
+    });
+    total();
+  }
+  function renumber() { document.querySelectorAll('#qRows .stepn').forEach((n, i) => { n.textContent = 'Step ' + (i + 1); }); }
+  function total() {
+    const us = [...document.querySelectorAll('[name=stage_users]')].map(i => parseInt(i.value, 10) || 0), ts = [...document.querySelectorAll('[name=stage_seconds]')].map(i => parseInt(i.value, 10) || 0);
+    if (!us.length) { $('qTotal').textContent = ''; return; }
+    const sec = ts.reduce((a, b) => a + b, 0);
+    $('qTotal').innerHTML = ''; $('qTotal').append(el('span', '', us.length + ' step(s), up to '), el('b', '', Math.max(...us)), el('span', '', ' users, about '), el('b', '', Math.round(sec / 6) / 10), el('span', '', ' minute(s) in total.'));
+  }
+  function build() {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const k = $('qKind').value; if (!k) { $('qErr').textContent = ''; return; }
+      const q = new URLSearchParams({kind: k, max_users: $('qMax').value, steps: $('qSteps').value, seconds: $('qSecs').value, normal_users: $('qNormal').value});
+      if (k !== 'smoke' && !($('qMax').value && $('qSteps').value && $('qSecs').value) ) { $('qErr').textContent = 'Fill maximum users, number of steps and seconds per step to build the steps.'; return; }
+      if (k === 'smoke' && !$('qSecs').value) { $('qErr').textContent = 'Enter how many seconds the single user should run.'; return; }
+      const r = await (await fetch(STAGES_URL + '?' + q)).json();
+      if (r.error) { $('qErr').textContent = r.error; return; }
+      $('qErr').textContent = ''; drawRows(r.stages);
+    }, 250);
+  }
+  document.querySelectorAll('.kc').forEach(c => c.addEventListener('click', () => setKind(c.dataset.kind)));
+  ['qMax', 'qSteps', 'qSecs', 'qNormal'].forEach(i => $(i).addEventListener('input', build));
+  $('qSecs').disabled = false;
+  function reset() { $('qForm').reset(); $('qId').value = ''; $('qKind').value = ''; $('qRows').innerHTML = ''; $('qTotal').textContent = ''; $('qErr').textContent = ''; document.querySelectorAll('.kc').forEach(c => c.classList.remove('on')); $('qNormalBox').style.display = 'none'; $('qThink').value = 1; ['qMax', 'qSteps', 'qNormal'].forEach(i => { $(i).disabled = false; }); $('qInputs').style.opacity = '1'; $('qTitle').textContent = 'New guided test'; $('qReset').style.display = 'none'; }
+  $('qReset').addEventListener('click', reset);
+  document.querySelectorAll('.q-edit').forEach(b => b.addEventListener('click', () => {
+    const p = JSON.parse(b.dataset.p); reset();
+    $('qId').value = p.id; $('qName').value = p.name; $('qUrl').value = p.url; $('qMethod').value = p.method; $('qNote').value = p.note; $('qThink').value = p.think_seconds;
+    $('qKind').value = p.kind; document.querySelectorAll('.kc').forEach(c => c.classList.toggle('on', c.dataset.kind === p.kind)); $('qNormalBox').style.display = p.kind === 'spike' ? '' : 'none';
+    drawRows(p.stages); $('qTitle').textContent = 'Edit guided test (tick the confirmation again)'; $('qReset').style.display = ''; $('qForm').scrollIntoView({behavior: 'smooth'});
+  }));
+})();
+</script>
+{% endblock %}

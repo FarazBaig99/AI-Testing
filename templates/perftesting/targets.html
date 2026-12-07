@@ -1,0 +1,283 @@
+{% extends "base.html" %}
+{% block title %}Performance - Targets &amp; SLAs{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<style>
+  .tg td{font-size:.84rem;vertical-align:middle}
+  .bd{display:inline-block;padding:1px 8px;border-radius:10px;font-size:.7rem;font-weight:700;color:#fff}
+  .bd.Approved{background:#16a34a}.bd.Draft{background:#d97706}.bd.SLA{background:#2563eb}.bd.SLO{background:#7c3aed}
+  .hist{font-size:.74rem;color:#64748b;margin:4px 0 0 0;padding-left:16px}
+  .chip{display:inline-block;background:#f1f5f9;border-radius:10px;padding:1px 9px;font-size:.74rem;margin-right:4px}
+  .pick{display:flex;gap:8px;align-items:flex-start;padding:6px 4px;border-top:1px solid #f1f5f9;font-size:.84rem;cursor:pointer}
+  .pick:hover{background:#f8fafc}
+  .grp{font-size:.7rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#64748b;margin:10px 0 2px}
+  .call{font-size:.76rem;color:#475569}
+  pre.sql{background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:6px 8px;font-size:.74rem;max-height:90px;overflow:auto;margin:4px 0 0}
+</style>
+<div class="pf">
+  {% include "perftesting/_head.html" with subtitle="What 'fast enough' means: the targets a test result is judged against." %}
+  {% if not project %}
+    <div class="panel text-center text-muted py-5">Create a project first.</div>
+  {% else %}
+  {% include "perftesting/_nav.html" %}
+  <div class="small text-muted mb-3">
+    <b>SLA</b> = commitment agreed with the business. <b>SLO</b> = the team's own, usually stricter, objective.
+    <b>SLI</b> = what was actually measured: it comes from test runs, not from this page.
+    Targets are <b>proposals until the business owner approves them</b>: nothing here is assumed.
+  </div>
+
+  <div class="panel mb-3">
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+      <h6 class="mb-0 me-2">What to performance test</h6>
+      <button type="button" class="btn btn-sm btn-pf" data-bs-toggle="modal" data-bs-target="#pickModal" data-group="api"><i class="bi bi-terminal"></i> API</button>
+      <button type="button" class="btn btn-sm btn-outline-pf" data-bs-toggle="modal" data-bs-target="#pickModal" data-group="db"><i class="bi bi-database"></i> Database</button>
+      <span class="small text-muted">Pick APIs, collections or workflows from API Testing, and queries from Database Testing. Their data comes over automatically.</span>
+    </div>
+    {% if subjects %}
+    <table class="table table-sm mb-0 mt-2 tg">
+      <thead><tr><th>Type</th><th>Name</th><th>Data fetched</th><th></th></tr></thead>
+      <tbody>
+      {% for s in subjects %}
+        <tr>
+          <td><span class="chip">{{ s.kind_name }}</span></td>
+          <td><b>{{ s.name }}</b>{% if s.data.writes %}<div class="small" style="color:#b45309"><i class="bi bi-exclamation-triangle"></i> Changes data: every virtual user will change data.</div>{% endif %}</td>
+          <td>
+            {% if s.kind == 'case' or s.kind == 'request' %}
+              <span class="chip">{{ s.data.method }}</span><span class="small">{{ s.data.url }}</span>
+              <div class="call">{% if s.data.folder %}Module {{ s.data.folder }} &middot; {% endif %}{% if s.data.collection %}Collection {{ s.data.collection }} &middot; {% endif %}expects {{ s.data.expected_status|default:"any 2xx" }}{% if s.data.has_body %} &middot; has a body{% endif %}</div>
+            {% elif s.kind == 'db' %}
+              <span class="chip">{{ s.data.connection }}</span>{% if s.data.checks %}<span class="chip">{{ s.data.checks }} check(s)</span>{% endif %}
+              <pre class="sql">{{ s.data.sql|default:"(no SQL yet)" }}</pre>
+            {% else %}
+              <details><summary class="small" style="cursor:pointer">{{ s.data.count }} API call(s)</summary>
+                {% for c in s.parts %}<div class="call"><span class="chip">{{ c.method|default:"-" }}</span>{{ c.name }}{% if c.url %} <span class="text-muted">{{ c.url }}</span>{% endif %}</div>{% endfor %}</details>
+            {% endif %}
+            <div class="small mt-1">{% if s.load_summary %}<i class="bi bi-sliders text-primary"></i> <b>{{ s.load_summary }}</b>{% if s.load_plan.total_iterations %} <span class="text-muted">&middot; {{ s.load_plan.total_iterations }} iterations in total</span>{% endif %}{% if s.load_plan.users_every_s %} <span class="text-muted">&middot; a new user every {{ s.load_plan.users_every_s }} s</span>{% endif %}{% else %}<span class="text-muted">Load settings: not set</span>{% endif %}</div>
+          </td>
+          <td class="text-nowrap">
+            <button type="button" class="btn btn-sm btn-outline-primary load-set" data-id="{{ s.pk }}" data-name="{{ s.name }}" data-load="{{ s.load_json }}"><i class="bi bi-sliders"></i> Load settings</button>
+            {% if s.kind != 'db' %}<button type="button" class="btn btn-sm btn-success run-set" data-id="{{ s.pk }}" data-name="{{ s.name }}" data-load="{{ s.load_summary }}" title="{% if not s.load %}Set the load settings first{% else %}Run with k6{% endif %}"{% if not s.load %} disabled{% endif %}><i class="bi bi-play-fill"></i> Run test</button>{% endif %}
+            <button type="button" class="btn btn-sm btn-outline-success set-target" data-endpoint="{{ s.endpoint }}" data-scope="{% if s.kind == 'case' or s.kind == 'request' %}Endpoint{% else %}API{% endif %}" data-metric="{% if s.is_database %}db_ms{% else %}p95_ms{% endif %}">Set target</button>
+            <form method="post" action="{% url 'perf_subject_delete' s.pk %}" class="d-inline">{% csrf_token %}<button class="btn btn-sm btn-light border text-danger" title="Remove from performance testing"><i class="bi bi-x-lg"></i></button></form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="small text-muted mt-2">Nothing fetched yet. Click <b>API</b> or <b>Database</b>.</div>
+    {% endif %}
+  </div>
+
+  <form method="post" action="{% url 'perf_target_save' %}" class="panel mb-3" id="tForm">
+    {% csrf_token %}<input type="hidden" name="project" value="{{ project.pk }}"><input type="hidden" name="id" id="tId">
+    <h6 id="tTitle" class="mb-2">Add a target</h6>
+    <div class="row g-2">
+      <div class="col-6 col-md-2"><label class="form-label small mb-0">Type</label>
+        <select name="level" id="tLevel" class="form-select form-select-sm">{% for l in levels %}<option>{{ l }}</option>{% endfor %}</select></div>
+      <div class="col-6 col-md-2"><label class="form-label small mb-0">Applies to</label>
+        <select name="scope" id="tScope" class="form-select form-select-sm">{% for s in scopes %}<option>{{ s }}</option>{% endfor %}</select></div>
+      <div class="col-12 col-md-4"><label class="form-label small mb-0">API / endpoint</label>
+        <input name="endpoint" id="tEndpoint" class="form-control form-control-sm" placeholder="POST /api/v1/gha (not needed for Project)"></div>
+      <div class="col-6 col-md-2"><label class="form-label small mb-0">Environment</label>
+        <select name="environment" id="tEnv" class="form-select form-select-sm"><option value="">All environments</option>
+          {% for e in environments %}<option value="{{ e.pk }}">{{ e.name }}</option>{% endfor %}</select></div>
+      <div class="col-12 col-md-4"><label class="form-label small mb-0">Measure</label>
+        <select name="metric" id="tMetric" class="form-select form-select-sm">{% for key, lab, unit in metrics %}<option value="{{ key }}" data-unit="{{ unit }}">{{ lab }} ({{ unit }})</option>{% endfor %}</select></div>
+      <div class="col-6 col-md-2"><label class="form-label small mb-0">Target value <span id="tUnit" class="text-muted"></span></label>
+        <input name="value" id="tValue" type="number" step="any" min="0" class="form-control form-control-sm" required></div>
+      <div class="col-12 col-md-6"><label class="form-label small mb-0">Note (who agreed, source)</label>
+        <input name="note" id="tNote" class="form-control form-control-sm" maxlength="500"></div>
+    </div>
+    <div class="mt-2 d-flex gap-2">
+      <button class="btn btn-sm btn-pf"><i class="bi bi-floppy"></i> Save target</button>
+      <button type="button" class="btn btn-sm btn-light border" id="tReset" style="display:none">Cancel edit</button>
+    </div>
+  </form>
+
+  <div class="panel p-0">
+    <table class="table table-sm mb-0 tg">
+      <thead><tr><th>Type</th><th>Applies to</th><th>Environment</th><th>Target</th><th>Status</th><th>Note</th><th></th></tr></thead>
+      <tbody>
+      {% for t in targets %}
+        <tr>
+          <td><span class="bd {{ t.level }}">{{ t.level }}</span></td>
+          <td>{{ t.scope }}{% if t.endpoint %}<div class="text-muted small">{{ t.endpoint }}</div>{% endif %}</td>
+          <td>{{ t.environment.name|default:"All" }}</td>
+          <td><b>{{ t.label }}</b> {{ t.symbol }} {{ t.value|floatformat:"-3" }} {{ t.unit }}</td>
+          <td><span class="bd {{ t.status }}">{{ t.status }}</span> <span class="text-muted small">v{{ t.version }}</span>
+            {% if t.approved_by %}<div class="text-muted small">{{ t.approved_by.username }}, {{ t.approved_at|date:"d M Y" }}</div>{% endif %}
+            <details><summary class="small text-muted" style="cursor:pointer">History</summary>
+              <ul class="hist">{% for h in t.history.all %}<li>v{{ h.version }} {{ h.action }} by {{ h.by.username|default:"-" }}, {{ h.at|date:"d M Y H:i" }}</li>{% endfor %}</ul></details></td>
+          <td class="small text-muted">{{ t.note }}</td>
+          <td class="text-nowrap">
+            {% if t.status != 'Approved' %}<form method="post" action="{% url 'perf_target_approve' t.pk %}" class="d-inline">{% csrf_token %}<button class="btn btn-sm btn-outline-success" title="Approve this target">Approve</button></form>{% endif %}
+            <button type="button" class="btn btn-sm btn-light border t-edit" data-id="{{ t.pk }}" data-level="{{ t.level }}" data-scope="{{ t.scope }}" data-endpoint="{{ t.endpoint }}" data-env="{{ t.environment_id|default_if_none:'' }}" data-metric="{{ t.metric }}" data-value="{{ t.value|floatformat:'-3' }}" data-note="{{ t.note }}"><i class="bi bi-pencil"></i></button>
+            <form method="post" action="{% url 'perf_target_delete' t.pk %}" class="d-inline" onsubmit="return confirm('Delete this target?')">{% csrf_token %}<button class="btn btn-sm btn-light border text-danger"><i class="bi bi-trash"></i></button></form>
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="7" class="text-center text-muted py-4">No targets yet. Add the first one above, for example <i>P95 response time ≤ 1500 ms</i> (only once the business has agreed the number).</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="modal fade" id="loadModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+      <form method="post" id="loadForm" class="modal-content">
+        {% csrf_token %}
+        <div class="modal-header py-2"><h6 class="modal-title">Load settings: <span id="loadName"></span></h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+        <div class="modal-body">
+          <div class="small text-muted mb-2">These are your inputs from the expected real traffic: nothing is filled in for you. Only the options you add are used.</div>
+          <div id="loadRows"></div>
+          <button type="button" class="btn btn-sm btn-outline-pf mt-1" id="loadAdd"><i class="bi bi-plus-lg"></i> Add option</button>
+          <div class="alert alert-light border small mt-3 mb-0" id="loadPreview"></div>
+        </div>
+        <div class="modal-footer py-2">
+          <button type="button" class="btn btn-sm btn-light border me-auto" id="loadClear">Clear all</button>
+          <button type="button" class="btn btn-sm btn-light border" data-bs-dismiss="modal">Cancel</button>
+          <button class="btn btn-sm btn-pf">Save load settings</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="modal fade" id="runModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+      <form method="post" id="runForm" class="modal-content">
+        {% csrf_token %}
+        <div class="modal-header py-2"><h6 class="modal-title">Run load test: <span id="runName"></span></h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+        <div class="modal-body small">
+          <div class="mb-2">Load: <b id="runLoad"></b></div>
+          <div class="text-muted mb-2">k6 will send the real requests of this item (the same ones API Testing sends) in a separate process. A request that still has an unresolved {&#8203;{variable}} or needs a login is refused with a clear reason.</div>
+          <div class="form-check"><input class="form-check-input" type="checkbox" name="permission" id="runPerm" value="1"><label class="form-check-label" for="runPerm">I am allowed to put load on this system. It is not a live production system.</label></div>
+        </div>
+        <div class="modal-footer py-2"><button type="button" class="btn btn-sm btn-light border" data-bs-dismiss="modal">Cancel</button><button class="btn btn-sm btn-success"><i class="bi bi-play-fill"></i> Start test</button></div>
+      </form>
+    </div>
+  </div>
+
+  <div class="modal fade" id="pickModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+      <form method="post" action="{% url 'perf_subject_get' %}" class="modal-content">
+        {% csrf_token %}<input type="hidden" name="project" value="{{ project.pk }}">
+        <div class="modal-header py-2"><h6 class="modal-title" id="pickTitle">Select</h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+        <div class="modal-body">
+          <input type="search" id="pickSearch" class="form-control form-control-sm mb-2" placeholder="Search by name, method or URL">
+          <div id="pickList"></div>
+        </div>
+        <div class="modal-footer py-2">
+          <span class="small text-muted me-auto" id="pickCount">0 selected</span>
+          <button type="button" class="btn btn-sm btn-light border" data-bs-dismiss="modal">Cancel</button>
+          <button class="btn btn-sm btn-pf" id="pickGet">Get</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% if project %}{{ catalog|json_script:"catData" }}{% endif %}
+<script>
+(function () {
+  const $ = id => document.getElementById(id); if (!$('tForm')) return;
+  const CAT = JSON.parse($('catData').textContent);
+  const KINDS = [{% for k, l in kinds %}["{{ k }}", "{{ l }}"],{% endfor %}];
+  const GROUPS = {api: ['collection', 'case', 'request', 'workflow'], db: ['db']};
+  const unit = () => { const o = $('tMetric').selectedOptions[0]; $('tUnit').textContent = o ? '(' + o.dataset.unit + ')' : ''; };
+  const scope = () => { $('tEndpoint').disabled = $('tScope').value === 'Project'; if ($('tEndpoint').disabled) $('tEndpoint').value = ''; };
+  $('tMetric').addEventListener('change', unit); $('tScope').addEventListener('change', scope); unit(); scope();
+  function reset() { $('tForm').reset(); $('tId').value = ''; $('tTitle').textContent = 'Add a target'; $('tReset').style.display = 'none'; unit(); scope(); }
+  $('tReset').addEventListener('click', reset);
+  document.querySelectorAll('.t-edit').forEach(b => b.addEventListener('click', () => {
+    const d = b.dataset; $('tId').value = d.id; $('tLevel').value = d.level; $('tScope').value = d.scope; $('tEndpoint').value = d.endpoint;
+    $('tEnv').value = d.env; $('tMetric').value = d.metric; $('tValue').value = d.value; $('tNote').value = d.note;
+    $('tTitle').textContent = 'Edit target (an approved target becomes a new draft version)'; $('tReset').style.display = ''; unit(); scope();
+    $('tForm').scrollIntoView({behavior: 'smooth'});
+  }));
+  // a fetched API / collection / query: put it into the target form
+  document.querySelectorAll('.set-target').forEach(b => b.addEventListener('click', () => {
+    reset(); $('tScope').value = b.dataset.scope; scope(); $('tEndpoint').value = b.dataset.endpoint; $('tMetric').value = b.dataset.metric; unit();
+    $('tTitle').textContent = 'Add a target for ' + b.dataset.endpoint; $('tValue').focus(); $('tForm').scrollIntoView({behavior: 'smooth'});
+  }));
+
+  // load settings popup: pick an option from the list, then give its value
+  const OPTS = [{% for key, label, minimum, hint in load_fields %}{key: "{{ key }}", label: "{{ label }}", min: {{ minimum }}, hint: "{{ hint|escapejs }}"},{% endfor %}];
+  const rows = () => [...document.querySelectorAll('#loadRows .lrow')];
+  const field = k => document.querySelector('#loadRows [name="' + k + '"]');
+  const num = k => { const i = field(k), v = i ? parseInt(i.value, 10) : NaN; return isNaN(v) ? null : v; };
+  function used() { return rows().map(r => r.querySelector('select').value); }
+  function refreshOptions() {
+    const taken = used();
+    rows().forEach(r => { const sel = r.querySelector('select'); [...sel.options].forEach(o => { o.disabled = o.value !== sel.value && taken.includes(o.value); }); });
+    $('loadAdd').disabled = taken.length >= OPTS.length;
+  }
+  function addRow(key, value) {
+    const taken = used(), opt = OPTS.find(o => o.key === key) || OPTS.find(o => !taken.includes(o.key)); if (!opt) return;
+    const row = document.createElement('div'); row.className = 'lrow d-flex gap-2 align-items-start mb-2';
+    const sel = document.createElement('select'); sel.className = 'form-select form-select-sm'; sel.style.maxWidth = '280px';
+    OPTS.forEach(o => { const op = document.createElement('option'); op.value = o.key; op.textContent = o.label; sel.append(op); }); sel.value = opt.key;
+    const box = document.createElement('div'); box.className = 'flex-grow-1';
+    const inp = document.createElement('input'); inp.type = 'number'; inp.step = '1'; inp.className = 'form-control form-control-sm'; inp.placeholder = 'Value';
+    const hint = document.createElement('div'); hint.className = 'form-text'; hint.style.marginTop = '1px';
+    const apply = () => { const o = OPTS.find(x => x.key === sel.value); inp.name = o.key; inp.min = o.min; hint.textContent = o.hint; refreshOptions(); preview(); };
+    sel.addEventListener('change', apply); inp.addEventListener('input', preview);
+    const del = document.createElement('button'); del.type = 'button'; del.className = 'btn btn-sm btn-light border text-danger'; del.textContent = '\u00d7';
+    del.addEventListener('click', () => { row.remove(); refreshOptions(); preview(); });
+    box.append(inp, hint); row.append(sel, box, del); $('loadRows').append(row);
+    if (value !== undefined && value !== null) inp.value = value;
+    apply(); if (value === undefined) inp.focus();
+  }
+  function preview() {
+    const t = num('threads'), r = num('ramp_up_s'), l = num('loop_count'), m = num('max_concurrent'), s = num('simultaneous'), p = [];
+    if (!rows().length) { $('loadPreview').textContent = 'Click "Add option", choose what to set (for example Number of threads), then type its value.'; return; }
+    if (!t) { $('loadPreview').textContent = 'Add "Number of threads (users)" to see what the settings mean.'; return; }
+    p.push(t + ' user(s)' + (r ? ', a new user starts every ' + Math.round(r / t * 1000) / 1000 + ' s until all ' + t + ' are running after ' + r + ' s' : ', all starting together'));
+    if (l) p.push(t * l + ' iterations in total (' + t + ' x ' + l + ' loops)'); else if (num('duration_s')) p.push('runs for ' + num('duration_s') + ' s, users repeat until then');
+    if (m) p.push('never more than ' + m + ' users active at the same time' + (m < t ? ' (the others wait their turn)' : ''));
+    if (s) p.push('every time a user calls the API, ' + s + ' requests are sent at the same instant');
+    $('loadPreview').textContent = p.map(x => '\u2022 ' + x).join('\n'); $('loadPreview').style.whiteSpace = 'pre-line';
+  }
+  $('loadAdd').addEventListener('click', () => addRow());
+  document.querySelectorAll('.load-set').forEach(b => b.addEventListener('click', () => {
+    const cfg = JSON.parse(b.dataset.load || '{}');
+    $('loadRows').innerHTML = '';
+    const keys = OPTS.map(o => o.key).filter(k => cfg[k] !== undefined);
+    (keys.length ? keys : ['threads']).forEach(k => addRow(k, cfg[k]));
+    $('loadName').textContent = b.dataset.name; $('loadForm').action = '/performance/subjects/' + b.dataset.id + '/load/'; preview();
+    bootstrap.Modal.getOrCreateInstance($('loadModal')).show();
+  }));
+  document.querySelectorAll('.run-set').forEach(b => b.addEventListener('click', () => {
+    $('runName').textContent = b.dataset.name; $('runLoad').textContent = b.dataset.load; $('runPerm').checked = false;
+    $('runForm').action = '/performance/subjects/' + b.dataset.id + '/run/';
+    bootstrap.Modal.getOrCreateInstance($('runModal')).show();
+  }));
+  $('loadClear').addEventListener('click', () => { $('loadRows').innerHTML = ''; refreshOptions(); preview(); });
+
+  // the popup: choose APIs / collections / workflows (API button) or queries (Database button)
+  let group = 'api';
+  const count = () => { const n = document.querySelectorAll('#pickList input:checked').length; $('pickCount').textContent = n + ' selected'; $('pickGet').disabled = !n; };
+  function draw() {
+    const q = $('pickSearch').value.trim().toLowerCase(), list = $('pickList'); list.innerHTML = ''; let shown = 0;
+    KINDS.filter(([k]) => GROUPS[group].includes(k)).forEach(([k, label]) => {
+      const rows = (CAT[k] || []).filter(r => !q || (r.label + ' ' + r.detail).toLowerCase().includes(q)); if (!rows.length) return;
+      const h = document.createElement('div'); h.className = 'grp'; h.textContent = label + ' (' + rows.length + ')'; list.append(h);
+      rows.forEach(r => {
+        const l = document.createElement('label'); l.className = 'pick';
+        const c = document.createElement('input'); c.type = 'checkbox'; c.name = 'pick'; c.value = k + ':' + r.id; c.addEventListener('change', count);
+        const t = document.createElement('div'); const b = document.createElement('b'); b.textContent = r.label; const d = document.createElement('div'); d.className = 'small text-muted'; d.textContent = r.detail;
+        t.append(b, d); l.append(c, t); list.append(l); shown++;
+      });
+    });
+    if (!shown) { const e = document.createElement('div'); e.className = 'text-muted small p-3'; e.textContent = q ? 'No match.' : (group === 'db' ? 'No database query in this project yet. Create one in Database Testing > Studio.' : 'No API, collection or workflow in this project yet. Add them in API Testing.'); list.append(e); }
+    count();
+  }
+  $('pickModal').addEventListener('show.bs.modal', e => {
+    group = (e.relatedTarget && e.relatedTarget.dataset.group) || 'api';
+    $('pickTitle').textContent = group === 'db' ? 'Select database queries (from Database Testing)' : 'Select APIs, collections or workflows (from API Testing)';
+    $('pickSearch').value = ''; draw();
+  });
+  $('pickSearch').addEventListener('input', draw);
+})();
+</script>
+{% endblock %}

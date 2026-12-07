@@ -211,3 +211,25 @@ class QmEvent(models.Model):
     class Meta:
         ordering = ['id']
         indexes = [models.Index(fields=['session', 'id'])]
+
+
+class AuditLog(models.Model):
+    """One statement sent (or refused) to a database. SQL literals are hidden; written by the executor."""
+    OUTCOMES = [('ok', 'ok'), ('blocked', 'blocked'), ('error', 'error')]
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name='db_audit')
+    connection = models.ForeignKey(DbConnection, on_delete=models.SET_NULL, null=True, blank=True, related_name='audit')
+    connection_name = models.CharField(max_length=100, blank=True)      # kept even if the connection is deleted
+    user = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
+    username = models.CharField(max_length=150, blank=True)
+    source = models.CharField(max_length=20, default='studio')          # studio | dq | ...
+    operation = models.CharField(max_length=20, blank=True)
+    sql_text = models.TextField(blank=True)
+    outcome = models.CharField(max_length=10, choices=OUTCOMES)
+    reason = models.CharField(max_length=500, blank=True)
+    rows = models.IntegerField(null=True, blank=True)
+    ms = models.IntegerField(null=True, blank=True)
+    at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-at', '-id']
+

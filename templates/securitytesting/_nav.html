@@ -1,0 +1,14 @@
+<ul class="nav nav-tabs mb-3">
+  <li class="nav-item"><a class="nav-link {% if tab == 'overview' %}active{% endif %}" href="{% url 'sec_overview' %}?project={{ project.pk }}"><i class="bi bi-speedometer2"></i> Overview</a></li>
+  <li class="nav-item"><a class="nav-link {% if tab == 'requirements' or tab == 'plans' or tab == 'targets' or tab == 'profiles' or tab == 'policies' %}active{% endif %}" href="{% url 'sec_entity' 'requirements' %}?project={{ project.pk }}"><i class="bi bi-clipboard-check"></i> Planning</a></li>
+  <li class="nav-item"><a class="nav-link {% if tab == 'findings' %}active{% endif %}" href="{% url 'sec_findings' %}?project={{ project.pk }}"><i class="bi bi-bug"></i> Vulnerability Management</a></li>
+  <li class="nav-item"><a class="nav-link {% if tab == 'scanners' %}active{% endif %}" href="{% url 'sec_scanners' %}?project={{ project.pk }}"><i class="bi bi-radar"></i> Scanners</a></li>
+  <li class="nav-item"><a class="nav-link {% if tab == 'repeater' %}active{% endif %}" href="{% url 'sec_repeater' %}?project={{ project.pk }}"><i class="bi bi-arrow-left-right"></i> Repeater</a></li>
+  <li class="nav-item"><a class="nav-link {% if tab == 'links' %}active{% endif %}" href="{% url 'sec_links' %}?project={{ project.pk }}"><i class="bi bi-link-45deg"></i> Broken Links</a></li>
+  <li class="nav-item"><a class="nav-link {% if tab == 'config' %}active{% endif %}" href="{% url 'sec_config' %}?project={{ project.pk }}"><i class="bi bi-sliders"></i> Risk Settings</a></li>
+</ul>
+{% if tab == 'requirements' or tab == 'plans' or tab == 'targets' or tab == 'profiles' or tab == 'policies' %}
+<ul class="nav nav-pills mb-3 small">
+  {% for k, label in nav %}<li class="nav-item"><a class="nav-link py-1 {% if tab == k %}active{% endif %}" href="{% url 'sec_entity' k %}?project={{ project.pk }}">{{ label }}</a></li>{% endfor %}
+</ul>
+{% endif %}

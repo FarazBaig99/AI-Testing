@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Database Testing - Audit Log{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<style>
+  .au td{font-size:.8rem;vertical-align:top}.au code{font-size:.76rem;white-space:pre-wrap;word-break:break-word}
+  .oc{display:inline-block;padding:1px 8px;border-radius:10px;font-size:.7rem;font-weight:700;color:#fff}
+  .oc.ok{background:#16a34a}.oc.blocked{background:#d97706}.oc.error{background:#dc2626}
+</style>
+<div class="pf">
+  <div class="pf-head mb-3 d-flex flex-wrap align-items-center gap-3">
+    <div class="me-auto">
+      <div class="pf-eyebrow">Quality Engineering</div>
+      <h4 class="fw-bold mb-0"><i class="bi bi-database-check text-success"></i> Database Testing</h4>
+      <small class="text-muted">Every statement sent to a database from here, who sent it and what happened. Values in the SQL are hidden.</small>
+    </div>
+    {% if project %}
+    <form method="get" class="d-flex align-items-center gap-2">
+      <label class="small fw-semibold mb-0">Project</label>
+      <select name="project" class="form-select form-select-sm" onchange="this.form.submit()">
+        {% for p in projects %}<option value="{{ p.pk }}" {% if p.pk == project.pk %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+      </select>
+    </form>
+    {% endif %}
+  </div>
+  {% if not project %}
+    <div class="panel text-center text-muted py-5">Create a project first.</div>
+  {% else %}
+  {% include "dbtesting/_nav.html" with tab="audit" %}
+  <form method="get" class="d-flex flex-wrap gap-2 mb-3">
+    <input type="hidden" name="project" value="{{ project.pk }}">
+    <select name="outcome" class="form-select form-select-sm" style="width:140px">
+      <option value="">All outcomes</option>
+      <option value="ok" {% if outcome == 'ok' %}selected{% endif %}>ok</option>
+      <option value="blocked" {% if outcome == 'blocked' %}selected{% endif %}>blocked</option>
+      <option value="error" {% if outcome == 'error' %}selected{% endif %}>error</option>
+    </select>
+    <select name="source" class="form-select form-select-sm" style="width:140px">
+      <option value="">All sources</option>
+      {% for s in sources %}<option value="{{ s }}" {% if source == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+    </select>
+    <input name="user" value="{{ who }}" class="form-control form-control-sm" style="width:160px" placeholder="User">
+    <button class="btn btn-sm btn-pf"><i class="bi bi-funnel"></i> Filter</button>
+  </form>
+  <div class="panel p-0">
+    <table class="table table-sm table-hover mb-0 au">
+      <thead><tr><th>When</th><th>User</th><th>Database</th><th>Source</th><th>Operation</th><th>Outcome</th><th>Rows</th><th>ms</th><th>Statement</th></tr></thead>
+      <tbody>
+      {% for r in rows %}
+        <tr>
+          <td class="text-nowrap">{{ r.at|date:"d M H:i:s" }}</td><td>{{ r.username|default:"-" }}</td><td>{{ r.connection_name }}</td>
+          <td>{{ r.source }}</td><td>{{ r.operation }}</td>
+          <td><span class="oc {{ r.outcome }}">{{ r.outcome }}</span>{% if r.reason %}<div class="text-muted">{{ r.reason }}</div>{% endif %}</td>
+          <td>{{ r.rows|default_if_none:"" }}</td><td>{{ r.ms|default_if_none:"" }}</td><td><code>{{ r.sql_text }}</code></td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="9" class="text-center text-muted py-4">Nothing recorded yet. Run a query in the Studio and it appears here.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if page and page.paginator.num_pages > 1 %}
+  <div class="d-flex gap-2 align-items-center mt-2 small">
+    {% if page.has_previous %}<a class="btn btn-sm btn-light border" href="?project={{ project.pk }}&outcome={{ outcome }}&source={{ source }}&user={{ who }}&page={{ page.previous_page_number }}">Previous</a>{% endif %}
+    <span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+    {% if page.has_next %}<a class="btn btn-sm btn-light border" href="?project={{ project.pk }}&outcome={{ outcome }}&source={{ source }}&user={{ who }}&page={{ page.next_page_number }}">Next</a>{% endif %}
+  </div>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

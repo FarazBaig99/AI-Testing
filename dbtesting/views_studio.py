@@ -1,12 +1,12 @@
 import json
 
 from django.contrib.auth.decorators import login_required
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.views.decorators.http import require_POST
 
-from . import explorer, schema, studio
-from .executor import QueryError
+from . import explorer, export, schema, studio
+from .executor import NotReadOnly, QueryError
 from .models import DB_TYPES, DbConnection, DbStep
 from projects.models import Project
 
@@ -124,7 +124,7 @@ def studio_run(request):
     result = studio.run_step(project, data.get('connection'), str(data.get('sql', '')),
                              variables=clean_variables(data.get('variables')), checks=clean_checks(data.get('checks')),
                              test_values=data.get('test_values') if isinstance(data.get('test_values'), dict) else {},
-                             commit=bool(data.get('commit')))
+                             commit=bool(data.get('commit')), user=request.user, confirm=bool(data.get('confirm')))
     return JsonResponse(result)
 
 
@@ -170,3 +170,35 @@ def step_reorder(request):
             steps[pk].position = pos
             steps[pk].save(update_fields=['position'])
     return JsonResponse({'ok': True})
+
+
+@login_required
+@require_POST
+def studio_explain(request):
+    data = _body(request)
+    project = get_object_or_404(Project, pk=data.get('project') or 0)
+    tv = data.get('test_values') if isinstance(data.get('test_values'), dict) else {}
+    return JsonResponse(studio.explain_step(project, data.get('connection'), str(data.get('sql', '')), tv, user=request.user))
+
+
+@login_required
+@require_POST
+def studio_export(request):
+    """The full answer of the query as a CSV or JSON download (up to 50,000 rows)."""
+    data = _body(request)
+    project = get_object_or_404(Project, pk=data.get('project') or 0)
+    fmt = str(data.get('format', 'csv')).lower()
+    if fmt not in export.FORMATS:
+        return JsonResponse({'ok': False, 'error': 'Choose CSV or JSON.'}, status=400)
+    tv = data.get('test_values') if isinstance(data.get('test_values'), dict) else {}
+    try:
+        conn, result = studio.export_rows(project, data.get('connection'), str(data.get('sql', '')), tv, user=request.user)
+    except (QueryError, NotReadOnly) as exc:
+        return JsonResponse({'ok': False, 'error': str(exc)}, status=400)
+    body, content_type, ext = export.render(fmt, result['columns'], result['rows'])
+    response = HttpResponse(body, content_type=content_type)
+    response['Content-Disposition'] = 'attachment; filename="' + export.file_name(data.get('name'), ext) + '"'
+    response['X-Export-Rows'] = str(len(result['rows']))
+    response['X-Export-Truncated'] = '1' if result['truncated'] else '0'
+    return response
+

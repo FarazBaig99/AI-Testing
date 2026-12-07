@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}Security - Repeater{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<style>
+  .mono{font-family:ui-monospace,Consolas,monospace;font-size:.8rem}
+  .resp{background:#0f172a;color:#e2e8f0;border-radius:6px;padding:10px;max-height:420px;overflow:auto;white-space:pre-wrap;word-break:break-word}
+  .rt td,.rt th{font-size:.8rem;vertical-align:middle}
+</style>
+<div class="pf">
+  {% include "securitytesting/_head.html" with subtitle="Build one request by hand, send it to an authorized target, read the response, change it and send again." %}
+  {% if not project %}
+    <div class="panel text-center text-muted py-5">Create a project first.</div>
+  {% else %}
+  {% include "securitytesting/_nav.html" %}
+  <div class="row g-3">
+    <div class="col-lg-6">
+      <form method="post" action="{% url 'sec_repeater_send' %}" class="panel" autocomplete="off">
+        {% csrf_token %}<input type="hidden" name="project" value="{{ project.pk }}">
+        <div class="fw-semibold small mb-2">Request</div>
+        <div class="d-flex gap-1 mb-1">
+          <select name="method" class="form-select form-select-sm" style="width:110px">
+            <option selected>GET</option><option>POST</option><option>PUT</option><option>PATCH</option><option>DELETE</option><option>HEAD</option><option>OPTIONS</option>
+          </select>
+          <input name="url" class="form-control form-control-sm mono" placeholder="https://app.example.com/path?id=1" required list="repTargets" value="{{ request.GET.url }}">
+          <datalist id="repTargets">{% for t in targets %}<option value="{{ t.location }}">{{ t.name }}</option>{% endfor %}</datalist>
+        </div>
+        <label class="small fw-semibold mb-0">Headers (one "Name: value" per line)</label>
+        <textarea name="headers" class="form-control form-control-sm mono mb-1" rows="4" placeholder="Content-Type: application/json
+X-Custom-Header: value"></textarea>
+        <label class="small fw-semibold mb-0">Body</label>
+        <textarea name="body" class="form-control form-control-sm mono mb-1" rows="4" placeholder="id=1&name=test   or   {&quot;id&quot;: 1}"></textarea>
+        <div class="d-flex gap-1 mb-1">
+          <input name="username" class="form-control form-control-sm" placeholder="Log in as (optional)">
+          <input name="password" type="password" class="form-control form-control-sm" placeholder="Password" autocomplete="new-password">
+        </div>
+        <input name="login_url" class="form-control form-control-sm mb-1" placeholder="Login page (only if the address above is not it)">
+        <label class="small d-block"><input type="checkbox" name="insecure"> ignore certificate errors</label>
+        <div class="small text-muted mt-1 mb-1">
+          The address must be an authorized target of this project (Planning &gt; Scope &amp; Targets). The request and response are saved
+          below with secrets (passwords, tokens, cookies, keys) <b>removed automatically</b>. The password above is used once and never saved.
+        </div>
+        <label class="small"><input type="checkbox" name="permission"> I am allowed to send requests to this target.</label>
+        <button class="btn btn-sm btn-pf mt-2"><i class="bi bi-send"></i> Send</button>
+      </form>
+    </div>
+    <div class="col-lg-6">
+      <div class="panel">
+        <div class="fw-semibold small mb-2">Response</div>
+        {% if result %}
+          <div class="d-flex align-items-center gap-2 mb-2 small">
+            <span class="badge bg-{% if result.ok %}{% if result.status_code < 400 %}success{% else %}warning{% endif %}{% else %}danger{% endif %}">
+              {% if result.ok %}{{ result.status_code }}{% else %}Failed{% endif %}</span>
+            <span class="text-muted">{{ result.method }} {{ result.url }}</span>
+            {% if result.ok %}<span class="text-muted ms-auto">{{ result.ms }} ms{% if result.logged_in %} &middot; logged in{% endif %}</span>{% endif %}
+          </div>
+          {% if result.error %}<div class="alert alert-danger small py-2">{{ result.error }}</div>{% endif %}
+          {% if result.ok %}
+            <div class="small fw-semibold mb-1">Headers</div>
+            <pre class="resp mono mb-2">{{ result.response_headers|default:"(none)" }}</pre>
+            <div class="small fw-semibold mb-1">Body{% if result.response_truncated %} <span class="text-muted">(truncated)</span>{% endif %}</div>
+            <pre class="resp mono">{{ result.response_body|default:"(empty)" }}</pre>
+          {% endif %}
+        {% else %}
+          <div class="text-muted small py-4 text-center">Send a request to see its response here.</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <div class="panel p-0 mt-3">
+    <div class="px-3 pt-2 fw-semibold small">Sent earlier</div>
+    <table class="table table-sm mb-0 rt">
+      <thead><tr><th>When</th><th>Method</th><th>URL</th><th>Result</th><th>Time</th><th></th></tr></thead>
+      <tbody>
+      {% for h in history %}<tr {% if result and h.pk == result.pk %}class="table-active"{% endif %}>
+        <td class="text-nowrap">{{ h.created_at|date:"d M Y H:i" }}</td><td>{{ h.method }}</td>
+        <td class="mono" style="word-break:break-all"><a href="?project={{ project.pk }}&show={{ h.pk }}">{{ h.url|truncatechars:70 }}</a></td>
+        <td>{% if h.ok %}<span class="badge bg-{% if h.status_code < 400 %}success{% else %}warning{% endif %}">{{ h.status_code }}</span>{% else %}<span class="badge bg-danger">Failed</span>{% endif %}</td>
+        <td>{{ h.ms }} ms</td>
+        <td><form method="post" action="{% url 'sec_repeater_delete' h.pk %}" onsubmit="return confirm('Delete this saved request?')">{% csrf_token %}<button class="btn btn-sm btn-light border text-danger py-0 px-1"><i class="bi bi-trash"></i></button></form></td>
+      </tr>{% empty %}<tr><td colspan="6" class="text-muted p-3">Nothing sent yet.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

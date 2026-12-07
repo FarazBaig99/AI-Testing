@@ -658,9 +658,10 @@ class RunnerTests(QualityBase):
         poller = FakePoller(self.conn)
         poller.fail_connect = True
         self.run_runner(s, FakeDriver(), poller)
-        self.assertEqual(s.status, 'error')
-        self.assertIn('cannot read the query activity', s.error)
-        self.assertLess(len(s.error), 200)               # short, no raw Oracle text
+        self.assertEqual(s.status, 'stopped')            # browser side still runs
+        notes = ' '.join(e.data['text'] for e in s.events.filter(kind='info'))
+        self.assertIn('cannot read the query activity', notes)
+        self.assertNotIn('ORA-00942', notes)             # short message, no raw Oracle text
         fixes = [e.data.get('fix') for e in s.events.filter(kind='info') if e.data.get('fix')]
         self.assertEqual(fixes, ['GRANT SELECT ON SYS.V_$SQL TO ' + (self.conn.username or '<user>') + ';'])
 
@@ -738,13 +739,17 @@ class RunnerTests(QualityBase):
         self.assertEqual(fix, '')
         self.assertIn('timeout expired', text)
 
-    def test_all_databases_unreadable_is_an_error(self):
+    def test_all_databases_unreadable_still_records_the_browser_side(self):
         s = QmSession.objects.create(project=self.project, connection=None, app_url='https://app.example')
         bad = FakePoller(self.conn)
         bad.fail_connect = True
-        self.run_runner(s, FakeDriver(), [bad])
-        self.assertEqual(s.status, 'error')
-        self.assertIn('dq-db', s.error)
+        driver = FakeDriver()
+        self.run_runner(s, driver, [bad])
+        self.assertEqual(s.status, 'stopped')                     # not an error: UI actions and API calls are still captured
+        self.assertIsNotNone(driver.emit)                         # the browser was started
+        notes = ' '.join(e.data['text'] for e in s.events.filter(kind='info'))
+        self.assertIn('Browser only', notes)
+        self.assertIn('dq-db', notes)
 
     def test_pollers_for_all_skips_unsupported_databases(self):
         self.other_connection()                  # oracle is supported, the sqlite one is not
@@ -884,3 +889,232 @@ class QmViewTests(QualityBase):
         self.post('db_manager_delete', {}, kwargs={'session_id': s.pk})
         self.assertEqual(QmSession.objects.count(), 0)
         self.assertEqual(QmEvent.objects.count(), 0)
+
+
+# ---------------------------------------------------------------- Phase 1: policy gate and audit log
+from . import policy  # noqa: E402
+from .models import AuditLog  # noqa: E402
+from .executor import NeedsConfirmation  # noqa: E402
+from apitesting.models import Environment  # noqa: E402
+
+
+class PolicyAuditTests(StudioFlowTests):
+    """Same temporary SQLite database as the Studio tests."""
+
+    def run_as_tester(self, sql, **kw):
+        return run_select(self.conn, sql, user=self.user, **kw)
+
+    # -- risk classification
+    def test_risk_of(self):
+        self.assertIn('without WHERE', policy.risk_of('delete from orders'))
+        self.assertIn('without WHERE', policy.risk_of('UPDATE orders SET status = 1'))
+        self.assertEqual(policy.risk_of("delete from orders where id = 'a1'"), '')
+        self.assertEqual(policy.risk_of("update orders set status = 'X' where id = 'a1'"), '')
+        self.assertIn('DROP', policy.risk_of('drop table orders'))
+        self.assertIn('TRUNCATE', policy.risk_of('truncate table orders'))
+        self.assertIn('ALTER', policy.risk_of('alter table orders add x int'))
+        self.assertEqual(policy.risk_of("insert into orders values ('a3', 'NEW', 1)"), '')
+        self.assertEqual(policy.risk_of('select * from orders'), '')
+        self.assertEqual(policy.risk_of(''), '')
+        self.assertEqual(policy.risk_of('BEGIN pkg.run; END;'), '')            # PL/SQL blocks are not parsed as one statement
+
+    # -- confirmation of risky statements
+    def test_risky_statement_needs_confirmation_and_changes_nothing_until_confirmed(self):
+        with self.assertRaises(NeedsConfirmation):
+            self.run_as_tester('delete from orders')
+        self.assertEqual(self.count_orders(), 2)
+        self.run_as_tester('delete from orders', confirm=True)
+        self.assertEqual(self.count_orders(), 0)
+
+    def test_normal_write_runs_without_confirmation(self):
+        self.run_as_tester("insert into orders values ('a3', 'NEW', 5)")
+        self.assertEqual(self.count_orders(), 3)
+
+    def test_studio_view_asks_then_runs_with_confirm(self):
+        url = reverse('db_studio_run')
+        body = {'project': self.project.pk, 'connection': self.conn.pk, 'sql': 'delete from orders'}
+        first = self.client.post(url, json.dumps(body), content_type='application/json').json()
+        self.assertFalse(first['ok'])
+        self.assertTrue(first['needs_confirm'])
+        self.assertEqual(self.count_orders(), 2)
+        second = self.client.post(url, json.dumps(dict(body, confirm=True)), content_type='application/json').json()
+        self.assertTrue(second['result']['changed'])
+        self.assertEqual(self.count_orders(), 0)
+
+    # -- production
+    def make_production(self):
+        env = Environment.objects.create(project=self.project, name='Production')
+        self.conn.environment = env
+        self.conn.save()
+
+    def test_production_connection_is_read_only_by_default(self):
+        self.make_production()
+        self.assertEqual(self.run_as_tester('select count(*) from orders')['rows'], [[2]])
+        with self.assertRaises(NotReadOnly) as ctx:
+            self.run_as_tester("insert into orders values ('a3', 'NEW', 5)")
+        self.assertIn('production', str(ctx.exception))
+        self.assertEqual(self.count_orders(), 2)
+
+    def test_production_can_be_opened_for_writes_explicitly(self):
+        self.make_production()
+        self.conn.options = {'opt_prod_write': True}
+        self.conn.save()
+        self.run_as_tester("insert into orders values ('a3', 'NEW', 5)")
+        self.assertEqual(self.count_orders(), 3)
+
+    def test_qa_environment_is_not_production(self):
+        self.conn.environment = Environment.objects.create(project=self.project, name='QA')
+        self.conn.save()
+        self.run_as_tester("insert into orders values ('a3', 'NEW', 5)")
+        self.assertEqual(self.count_orders(), 3)
+
+    def test_data_quality_source_only_reads_even_on_a_write_connection(self):
+        with self.assertRaises(NotReadOnly):
+            run_select(self.conn, 'delete from orders', source='dq')
+        self.assertEqual(self.count_orders(), 2)
+
+    # -- audit
+    def test_every_outcome_is_audited_without_literal_values(self):
+        self.run_as_tester("select * from orders where id = 'a1'")
+        with self.assertRaises(QueryError):
+            self.run_as_tester('select * from missing_table')
+        self.conn.options = {'opt_access': 'read_only'}
+        self.conn.save()
+        with self.assertRaises(NotReadOnly):
+            self.run_as_tester("delete from orders where id = 'a1'")
+        rows = list(AuditLog.objects.order_by('id'))
+        self.assertEqual([r.outcome for r in rows], ['ok', 'error', 'blocked'])
+        ok = rows[0]
+        self.assertEqual((ok.username, ok.connection_name, ok.operation, ok.source, ok.rows), ('tester', 'local', 'SELECT', 'studio', 1))
+        self.assertNotIn('a1', ok.sql_text)                                    # literals are hidden
+        self.assertIn('?', ok.sql_text)
+        self.assertTrue(rows[2].reason)
+        self.assertEqual(rows[2].operation, 'DELETE')
+
+    def test_confirmation_request_is_audited_as_blocked(self):
+        with self.assertRaises(NeedsConfirmation):
+            self.run_as_tester('delete from orders')
+        self.assertEqual(AuditLog.objects.get().outcome, 'blocked')
+
+    def test_audit_failure_never_breaks_the_query(self):
+        with mock.patch.object(AuditLog.objects, 'create', side_effect=RuntimeError('db down')):
+            res = self.run_as_tester('select count(*) from orders')
+        self.assertEqual(res['rows'], [[2]])
+
+    def test_audit_survives_connection_deletion(self):
+        self.run_as_tester('select 1')
+        self.conn.delete()
+        row = AuditLog.objects.get()
+        self.assertIsNone(row.connection)
+        self.assertEqual(row.connection_name, 'local')
+
+    def test_data_quality_run_is_audited_with_its_source(self):
+        res = run_select(self.conn, 'select count(*) from orders', source='dq')
+        self.assertEqual(res['rows'], [[2]])
+        self.assertEqual(AuditLog.objects.get().source, 'dq')
+
+
+# ---------------------------------------------------------------- Phase 1: export, explain, audit screen
+from . import explain as explain_mod, export as export_mod  # noqa: E402
+
+
+class ExportTests(TestCase):
+    def test_csv_has_bom_header_and_neutralises_formulas(self):
+        body = export_mod.to_csv(['id', 'note'], [['a1', '=cmd()'], [2, None], ['-5', 'ok']])
+        self.assertTrue(body.startswith(b'\xef\xbb\xbf'))                       # Excel reads it as UTF-8
+        text = body.decode('utf-8-sig').splitlines()
+        self.assertEqual(text[0], 'id,note')
+        self.assertEqual(text[1], "a1,'=cmd()")                                # a formula-looking cell is not run
+        self.assertEqual(text[2], '2,')
+        self.assertEqual(text[3], '-5,ok')                                      # a plain negative number stays a number
+
+    def test_json_is_a_list_of_objects_and_keeps_unicode(self):
+        data = json.loads(export_mod.to_json(['id', 'name'], [[1, 'عمر'], [2, None]]))
+        self.assertEqual(data, [{'id': 1, 'name': 'عمر'}, {'id': 2, 'name': None}])
+
+    def test_render_and_file_name(self):
+        self.assertEqual(export_mod.render('csv', ['a'], [[1]])[2], 'csv')
+        with self.assertRaises(ValueError):
+            export_mod.render('xlsx', ['a'], [[1]])
+        self.assertEqual(export_mod.file_name('My step / 1', 'csv'), 'My_step_1.csv')
+        self.assertEqual(export_mod.file_name('', 'json'), 'query.json')
+
+
+class ExportExplainViewTests(StudioFlowTests):
+    def post(self, name, data):
+        return self.client.post(reverse(name), json.dumps(data), content_type='application/json')
+
+    def body(self, **kw):
+        return dict({'project': self.project.pk, 'connection': self.conn.pk, 'sql': 'select id, status from orders order by id',
+                     'name': 'Orders'}, **kw)
+
+    def test_export_csv_download(self):
+        r = self.post('db_studio_export', self.body(format='csv'))
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('attachment; filename="Orders.csv"', r['Content-Disposition'])
+        self.assertEqual(r['X-Export-Rows'], '2')
+        self.assertEqual(r.content.decode('utf-8-sig').splitlines(), ['id,status', 'a1,NEW', 'a2,DONE'])
+
+    def test_export_json_download(self):
+        r = self.post('db_studio_export', self.body(format='json'))
+        self.assertEqual(json.loads(r.content), [{'id': 'a1', 'status': 'NEW'}, {'id': 'a2', 'status': 'DONE'}])
+
+    def test_export_refuses_writes_and_unknown_formats(self):
+        r = self.post('db_studio_export', self.body(sql='delete from orders', format='csv'))
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.count_orders(), 2)                                # nothing was deleted
+        self.assertEqual(self.post('db_studio_export', self.body(format='xlsx')).status_code, 400)
+
+    def test_export_uses_the_variables_and_is_audited(self):
+        r = self.post('db_studio_export', self.body(sql="select id from orders where id = '{{who}}'", format='csv',
+                                                     test_values={'who': 'a2'}))
+        self.assertEqual(r.content.decode('utf-8-sig').splitlines(), ['id', 'a2'])
+        row = AuditLog.objects.get(source='export')
+        self.assertEqual((row.outcome, row.username), ('ok', 'tester'))
+
+    def test_export_is_not_limited_to_the_grid_size(self):
+        db = sqlite3.connect(self.path)
+        db.executemany('insert into orders values (?, ?, ?)', [(f'x{i}', 'N', i) for i in range(700)])
+        db.commit()
+        db.close()
+        r = self.post('db_studio_export', self.body(sql='select id from orders', format='csv'))
+        self.assertEqual(r['X-Export-Rows'], '702')                             # the grid shows 500; the file has everything
+
+    def test_explain_returns_a_plan_without_running_the_query(self):
+        r = self.post('db_studio_explain', self.body(sql='select * from orders where id = 1')).json()
+        self.assertTrue(r['ok'])
+        self.assertIn('SCAN', r['plan']['text'].upper())
+        self.assertEqual(AuditLog.objects.get(source='explain').operation, 'SELECT')
+
+    def test_explain_only_takes_a_select(self):
+        r = self.post('db_studio_explain', self.body(sql='delete from orders')).json()
+        self.assertFalse(r['ok'])
+        self.assertEqual(self.count_orders(), 2)
+
+    def test_explain_on_an_unsupported_database_says_so(self):
+        self.conn.db_type = 'sqlserver'
+        with self.assertRaises(QueryError):
+            explain_mod.explain(self.conn, 'select 1', user=self.user)
+
+
+class AuditViewTests(StudioFlowTests):
+    def test_requires_login_and_lists_rows(self):
+        self.client.logout()
+        self.assertEqual(self.client.get(reverse('db_audit')).status_code, 302)
+        self.client.force_login(self.user)
+        run_select(self.conn, 'select 1 from orders', user=self.user)
+        with self.assertRaises(NotReadOnly):
+            run_select(self.conn, 'drop table orders', source='dq')
+        page = self.client.get(reverse('db_audit') + f'?project={self.project.pk}')
+        self.assertContains(page, 'select ? from orders')
+        self.assertContains(page, 'blocked')
+        only_blocked = self.client.get(reverse('db_audit') + f'?project={self.project.pk}&outcome=blocked')
+        self.assertNotContains(only_blocked, 'select ? from orders')
+        self.assertContains(only_blocked, 'drop table orders')
+
+    def test_audit_only_shows_its_own_project(self):
+        other = Project.objects.create(name='Other', key='OTH')
+        other_conn = DbConnection.objects.create(project=other, name='o', db_type='sqlite', database=self.path)
+        run_select(other_conn, 'select 2 from orders', user=self.user)
+        page = self.client.get(reverse('db_audit') + f'?project={self.project.pk}')
+        self.assertNotContains(page, 'select ? from orders')

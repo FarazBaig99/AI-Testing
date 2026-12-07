@@ -18,7 +18,7 @@ from django.views.decorators.http import require_POST
 
 from projects.models import Project
 
-from . import auth, autofill, learn, lov, runner, scripting
+from . import auth, autofill, jwtgen, learn, lov, runner, scripting
 from .parsers import is_empty_body
 from .models import (BODY_MODES, RAW_LANGUAGES, ApiCollection, ApiEntityPool, ApiGlobals, ApiLov, ApiLovDateFormat,
                      ApiLovUsedValue, ApiParamType, ApiTestCase, AuthProfile, ProjectVariables, CollectionFolder,
@@ -792,6 +792,52 @@ def api_ws_cookies(request):
             ck['expires'] = (datetime.fromtimestamp(ck['expires'], tz=timezone.get_current_timezone())
                              .strftime('%d %b %Y, %H:%M') if ck.get('expires') else 'Session')
     return JsonResponse({'ok': True, 'domains': groups})
+
+
+@login_required
+@require_POST
+def api_ws_jwt(request):
+    """Build and sign a JWT by hand (HMAC with a shared secret, or RSA/ECDSA with a pasted private key). Nothing is
+    saved here; the token is only returned, and the caller may separately save it as a variable."""
+    try:
+        data = json.loads(request.body or b'{}')
+    except ValueError:
+        return JsonResponse({'ok': False, 'error': 'Bad request data.'}, status=400)
+    alg = str(data.get('alg') or '')
+    if alg not in jwtgen.ALGS:
+        return JsonResponse({'ok': False, 'error': 'Choose an algorithm.'})
+    extra = str(data.get('claims') or '').strip()
+    claims = {}
+    if extra:
+        try:
+            claims = json.loads(extra)
+            if not isinstance(claims, dict):
+                raise ValueError
+        except ValueError:
+            return JsonResponse({'ok': False, 'error': 'Extra claims must be a JSON object, e.g. {"role": "admin"}.'})
+    now = int(timezone.now().timestamp())
+    for key in ('sub', 'iss', 'aud'):
+        v = str(data.get(key) or '').strip()
+        if v:
+            claims[key] = v
+    if data.get('iat'):
+        claims['iat'] = now
+    for key, minutes_key in (('exp', 'exp_minutes'), ('nbf', 'nbf_minutes')):
+        raw = data.get(minutes_key)
+        if raw not in (None, ''):
+            try:
+                minutes = float(raw)
+            except (TypeError, ValueError):
+                return JsonResponse({'ok': False, 'error': f'"{minutes_key.replace("_", " ")}" must be a number.'})
+            claims[key] = now + round(minutes * 60)
+    header = {'kid': str(data.get('kid') or '').strip() or None}
+    token, error = jwtgen.encode(header, claims, alg, secret=str(data.get('secret') or ''),
+                                 private_key=str(data.get('private_key') or ''))
+    if error:
+        return JsonResponse({'ok': False, 'error': error})
+    full_header = {'alg': alg, 'typ': 'JWT', **{k: v for k, v in header.items() if v}}
+    return JsonResponse({'ok': True, 'token': token, 'header': json.dumps(full_header, indent=2),
+                        'payload': json.dumps(claims, indent=2)})
 
 
 @login_required

@@ -268,7 +268,6 @@ class SecLinkScan(models.Model):
     start_url = models.CharField(max_length=500)
     login_url = models.CharField(max_length=500, blank=True)
     username = models.CharField(max_length=150, blank=True)
-    max_pages = models.PositiveIntegerField(default=200)
     include_external = models.BooleanField(default=False)
     verify_ssl = models.BooleanField(default=True)
     status = models.CharField(max_length=12, default='Running')

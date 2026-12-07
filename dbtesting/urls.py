@@ -8,6 +8,7 @@ urlpatterns = [
     path('studio/run/', views_studio.studio_run, name='db_studio_run'),
     path('studio/explain/', views_studio.studio_explain, name='db_studio_explain'),
     path('studio/export/', views_studio.studio_export, name='db_studio_export'),
+    path('studio/connection-password/', views_studio.connection_password, name='db_connection_password'),
     path('studio/schema/<int:conn_id>/', views_studio.schema_data, name='db_schema'),
     path('studio/explorer/<int:conn_id>/definition/', views_studio.explorer_definition, name='db_explorer_definition'),
     path('studio/explorer/<int:conn_id>/<str:category>/', views_studio.explorer_list, name='db_explorer_list'),

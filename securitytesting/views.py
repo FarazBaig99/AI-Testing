@@ -522,7 +522,7 @@ def run_scan(scan_id, password):
         return SecLinkScan.objects.filter(pk=scan_id, stop_requested=True).exists()
 
     try:
-        out = linkcheck.crawl(scan.start_url, scan.username, password, scan.login_url, scan.max_pages, scan.include_external,
+        out = linkcheck.crawl(scan.start_url, scan.username, password, scan.login_url, scan.include_external,
                               scan.verify_ssl, should_stop=stop, progress=progress)
     except Exception as e:      # noqa: BLE001
         SecLinkScan.objects.filter(pk=scan_id).update(status='Failed', message=f'{type(e).__name__}: {e}'[:300], finished_at=timezone.now())
@@ -595,12 +595,8 @@ def link_start(request):
     if SecLinkScan.objects.filter(project=project, status='Running').exists():
         messages.error(request, 'A link check is already running for this project. Wait for it or stop it first.')
         return back
-    try:
-        max_pages = min(max(int(request.POST.get('max_pages') or 200), 1), 1000)
-    except ValueError:
-        max_pages = 200
     scan = SecLinkScan.objects.create(project=project, start_url=url[:500], login_url=login_url[:500], username=username[:150],
-                                      max_pages=max_pages, include_external=bool(request.POST.get('external')),
+                                      include_external=bool(request.POST.get('external')),
                                       verify_ssl=not request.POST.get('insecure'), started_by=request.user)
     _launch(scan.pk, password)
     return redirect('sec_link_scan', scan.pk)

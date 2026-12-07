@@ -772,6 +772,42 @@ class RunnerTests(QualityBase):
         self.assertEqual(qm_session.safe_url('https://a.b/api/x?token=abc&id=5'), '/api/x?token=*&id=*')
         self.assertEqual(qm_session.safe_url('https://a.b'), '/')
 
+    def test_goto_error_explains_known_network_failures_in_plain_words(self):
+        url = 'https://qa-app.acs.gov.pk/backoffice-client'
+        exc = Exception('Page.goto: net::ERR_CONNECTION_TIMED_OUT at ' + url + '\nCall log:\n- navigating to "' + url + '"')
+        msg = qm_session._goto_error(exc, url)
+        self.assertIn('qa-app.acs.gov.pk', msg)
+        self.assertIn('timed out', msg)
+        self.assertIn('not a BaigNova', msg)
+        self.assertIn(url, msg)                        # tells them to try the same address in their own browser
+
+    def test_goto_error_covers_dns_refused_and_cert_failures(self):
+        url = 'https://x.example/'
+        self.assertIn('could not be resolved', qm_session._goto_error(Exception('net::ERR_NAME_NOT_RESOLVED'), url))
+        self.assertIn('refused', qm_session._goto_error(Exception('net::ERR_CONNECTION_REFUSED'), url))
+        self.assertIn('certificate', qm_session._goto_error(Exception('net::ERR_CERT_AUTHORITY_INVALID'), url))
+
+    def test_goto_error_covers_a_plain_timeout_without_a_net_code(self):
+        msg = qm_session._goto_error(Exception('Timeout 45000ms exceeded.'), 'https://x.example/')
+        self.assertIn('did not finish loading in time', msg)
+
+    def test_goto_error_returns_none_for_an_unrecognised_failure(self):
+        self.assertIsNone(qm_session._goto_error(Exception('something else entirely'), 'https://x.example/'))
+
+    def test_playwright_driver_wraps_a_failed_navigation_as_a_clear_qmerror(self):
+        """start() itself turns a Page.goto network failure into the plain-words QmError (not a raw Playwright trace)."""
+        driver = qm_session.PlaywrightDriver(headless=True)
+        fake_context, fake_page, fake_browser, fake_pw = mock.Mock(), mock.Mock(), mock.Mock(), mock.Mock()
+        fake_browser.new_context.return_value = fake_context
+        fake_context.new_page.return_value = fake_page
+        fake_page.goto.side_effect = Exception('Page.goto: net::ERR_CONNECTION_TIMED_OUT at https://x.example/')
+        fake_pw.chromium.launch.return_value = fake_browser
+        with mock.patch('playwright.sync_api.sync_playwright', return_value=mock.Mock(start=lambda: fake_pw)):
+            with self.assertRaises(qm_session.QmError) as ctx:
+                driver.start('https://x.example/', lambda *a: None)
+        self.assertIn('timed out', str(ctx.exception))
+        self.assertIn('not a BaigNova', str(ctx.exception))
+
 
 class AnalysisTests(QualityBase):
     def setUp(self):

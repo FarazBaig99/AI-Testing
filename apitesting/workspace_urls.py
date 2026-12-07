@@ -25,6 +25,7 @@ urlpatterns = [
     path('lov/template.csv', workspace.api_lov_template, name='api_lov_template'),
     path('auth/', workspace.api_ws_auth, name='api_ws_auth'),
     path('cookies/', workspace.api_ws_cookies, name='api_ws_cookies'),
+    path('jwt/', workspace.api_ws_jwt, name='api_ws_jwt'),
     path('collections/<int:collection_id>/settings/', workspace.api_ws_collection_settings,
          name='api_ws_collection_settings'),
     path('collections/<int:collection_id>/intel/', workspace.collection_intel, name='api_collection_intel'),

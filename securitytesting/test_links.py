@@ -129,10 +129,15 @@ class CrawlTests(TestCase):
         self.assertFalse(out['logged_in'])
         self.assertNotIn(self.base + '/a/', out['results'])
 
-    def test_page_limit_is_honest(self):
-        out = self.run_crawl(max_pages=1)
+    def test_every_discovered_page_is_crawled_with_no_page_limit(self):
+        out = self.run_crawl()
+        self.assertFalse(out['limit_hit'])
+        self.assertEqual(out['pages'], 5)        # /, /a/, /dead/, /old/, /b/ - every page the site has, none skipped for a page limit
+
+    def test_safety_limit_on_total_addresses_is_honest(self):
+        out = self.run_crawl(max_links=2)
         self.assertTrue(out['limit_hit'])
-        self.assertEqual(out['pages'], 1)
+        self.assertTrue(any(r['skipped'] for r in out['results'].values()))
 
     def test_login_form_is_never_posted_to_another_site(self):
         c = linkcheck.Client()

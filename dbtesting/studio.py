@@ -7,7 +7,7 @@ from apitesting.models import ProjectVariables
 
 from . import brain, schema
 from . import explain as explain_plan
-from .executor import NeedsConfirmation, QueryError, is_query, run_sql
+from .executor import NeedsConfirmation, PasswordRequired, QueryError, is_query, run_sql
 from .guard import NotReadOnly
 
 OPS = [
@@ -204,6 +204,7 @@ def run_step(project, connection_id, sql, variables=None, checks=None, test_valu
         return out
     except (QueryError, NotReadOnly) as exc:
         out['error'] = str(exc)
+        out['need_password'] = isinstance(exc, PasswordRequired)
         return out
     out['result'] = result
     brain.learn(project, conn, filled, result)
@@ -245,12 +246,16 @@ def export_rows(project, connection_id, sql, test_values=None, user=None, limit=
 def explain_step(project, connection_id, sql, test_values=None, user=None):
     """{ok, error, database, plan} - how the database would run the SELECT (it is not run)."""
     out = {'ok': False, 'error': '', 'database': '', 'plan': None}
+    conn = None
     try:
         conn, filled = _resolve(project, connection_id, sql, test_values)
-        out['database'] = conn.name
+        out['database'], out['connection_id'] = conn.name, conn.pk
         out['plan'] = explain_plan.explain(conn, filled, user=user)
         out['ok'] = True
     except (QueryError, NotReadOnly) as exc:
         out['error'] = str(exc)
+        out['need_password'] = isinstance(exc, PasswordRequired)
+        if conn is not None:
+            out['connection_id'] = conn.pk
     return out
 

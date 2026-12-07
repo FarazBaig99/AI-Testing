@@ -595,6 +595,7 @@
     <div class="rtabs mb-3" id="authTabs">
       <button type="button" data-atab="login" class="active">Environment Login</button>
       <button type="button" data-atab="cookies">Cookies</button>
+      <button type="button" data-atab="jwt">Generate JWT</button>
     </div>
     <div data-apane="login">
       <div id="authList">
@@ -663,6 +664,76 @@
           <div class="col-md-3"><input id="cookiePath" class="form-control form-control-sm" placeholder="Path /"></div>
           <div class="col-md-3 d-flex align-items-center"><label class="form-check small mb-0"><input type="checkbox" id="cookieSecure" class="form-check-input" checked>Secure (HTTPS only)</label></div>
           <div class="col-md-6 d-flex gap-2 align-items-center"><button type="button" class="btn btn-sm btn-pf" id="cookieAdd"><i class="bi bi-plus"></i> Add cookie</button><span class="small text-danger" id="cookieError"></span></div>
+        </div>
+      </div>
+    </div>
+    <div data-apane="jwt" hidden>
+      <div class="small text-muted mb-2">Build and sign a JWT by hand, then save it as a variable (e.g. <code>{% templatetag openvariable %}jwt{% templatetag closevariable %}</code>) so requests send it as <code>Authorization: Bearer {% templatetag openvariable %}jwt{% templatetag closevariable %}</code>. The secret / private key is used only to sign and is never saved.</div>
+      <div class="row g-2 mb-2">
+        <div class="col-md-4">
+          <label class="form-label small fw-semibold">Algorithm</label>
+          <select id="jwtAlg" class="form-select form-select-sm">
+            <optgroup label="Shared secret (HMAC)"><option>HS256</option><option>HS384</option><option>HS512</option></optgroup>
+            <optgroup label="Private key (RSA)"><option>RS256</option><option>RS384</option><option>RS512</option></optgroup>
+            <optgroup label="Private key (ECDSA)"><option>ES256</option><option>ES384</option><option>ES512</option></optgroup>
+          </select>
+        </div>
+        <div class="col-md-8">
+          <label class="form-label small fw-semibold">Key id (kid, optional header claim)</label>
+          <input id="jwtKid" class="form-control form-control-sm font-monospace" placeholder="key-1">
+        </div>
+      </div>
+      <div id="jwtSecretRow" class="mb-2">
+        <label class="form-label small fw-semibold">Shared secret</label>
+        <div class="input-group input-group-sm">
+          <input id="jwtSecret" type="password" class="form-control font-monospace" autocomplete="off">
+          <button type="button" class="btn btn-light border" id="jwtSecretEye" title="Show secret"><i class="bi bi-eye"></i></button>
+        </div>
+      </div>
+      <div id="jwtKeyRow" class="mb-2" hidden>
+        <label class="form-label small fw-semibold">Private key (PEM)</label>
+        <textarea id="jwtKey" class="form-control form-control-sm font-monospace" rows="4" spellcheck="false"
+                  placeholder="-----BEGIN PRIVATE KEY-----&#10;...&#10;-----END PRIVATE KEY-----"></textarea>
+      </div>
+      <div class="small fw-semibold mb-1">Claims</div>
+      <div class="row g-2 mb-2">
+        <div class="col-md-4"><label class="form-label small">sub</label><input id="jwtSub" class="form-control form-control-sm font-monospace"></div>
+        <div class="col-md-4"><label class="form-label small">iss</label><input id="jwtIss" class="form-control form-control-sm font-monospace"></div>
+        <div class="col-md-4"><label class="form-label small">aud</label><input id="jwtAud" class="form-control form-control-sm font-monospace"></div>
+        <div class="col-md-4"><label class="form-label small">Expires in (minutes)</label><input id="jwtExp" type="number" min="0" value="60" class="form-control form-control-sm"></div>
+        <div class="col-md-4"><label class="form-label small">Not valid before (minutes, optional)</label><input id="jwtNbf" type="number" min="0" class="form-control form-control-sm"></div>
+        <div class="col-md-4 d-flex align-items-center pb-1"><label class="form-check small mb-0"><input type="checkbox" id="jwtIat" class="form-check-input" checked>Include iat (issued now)</label></div>
+      </div>
+      <label class="form-label small fw-semibold mb-1">Extra claims (JSON object, optional - merged with the ones above)</label>
+      <textarea id="jwtClaims" class="form-control form-control-sm font-monospace mb-2" rows="3" spellcheck="false" placeholder='{"role": "admin"}'>{}</textarea>
+      <div class="d-flex gap-2 align-items-center mb-2">
+        <button type="button" class="btn btn-sm btn-pf" id="jwtGenerate"><i class="bi bi-magic"></i> Generate</button>
+        <span class="small text-danger" id="jwtError"></span>
+      </div>
+      <div id="jwtResult" hidden>
+        <label class="form-label small fw-semibold mb-1">Token</label>
+        <div class="input-group input-group-sm mb-2">
+          <textarea id="jwtToken" class="form-control font-monospace" rows="3" readonly spellcheck="false" style="resize:vertical"></textarea>
+          <button type="button" class="btn btn-light border" id="jwtCopy" title="Copy token"><i class="bi bi-clipboard"></i></button>
+        </div>
+        <div class="row g-2 mb-2">
+          <div class="col-md-6"><label class="form-label small">Header</label><pre class="small border rounded-3 p-2 bg-light mb-0" id="jwtHeaderOut" style="max-height:120px;overflow:auto"></pre></div>
+          <div class="col-md-6"><label class="form-label small">Payload</label><pre class="small border rounded-3 p-2 bg-light mb-0" id="jwtPayloadOut" style="max-height:120px;overflow:auto"></pre></div>
+        </div>
+        <div class="border rounded-3 p-2 bg-light">
+          <div class="small fw-semibold mb-1">Save as a variable</div>
+          <div class="row g-2 align-items-end">
+            <div class="col-md-3"><label class="form-label small">Project</label><select id="jwtProject" class="form-select form-select-sm"></select></div>
+            <div class="col-md-3"><label class="form-label small">Environment</label><select id="jwtEnv" class="form-select form-select-sm"></select></div>
+            <div class="col-md-3"><label class="form-label small">Scope</label>
+              <select id="jwtScope" class="form-select form-select-sm">
+                <option value="environment">Environment</option><option value="project">Project</option><option value="globals">Global</option></select></div>
+            <div class="col-md-3"><label class="form-label small">Variable name</label><input id="jwtVarName" class="form-control form-control-sm font-monospace" value="jwt"></div>
+          </div>
+          <div class="d-flex gap-2 align-items-center mt-2">
+            <button type="button" class="btn btn-sm btn-pf" id="jwtSaveVar"><i class="bi bi-floppy"></i> Save variable</button>
+            <span class="small" id="jwtSaveMsg"></span>
+          </div>
         </div>
       </div>
     </div>
@@ -763,7 +834,7 @@
 (() => {
   const CSRF = '{{ csrf_token }}';
   const URLS = {req: '{% url "api_ws_request" %}', send: '{% url "api_ws_send" %}', save: '{% url "api_ws_save" %}', move: '{% url "api_ws_move" %}', variables: '{% url "api_ws_variables" %}', resolve: '{% url "api_ws_resolve" %}', setVar: '{% url "api_ws_variable_set" %}', extract: '{% url "api_ws_extract" %}', reorderCols: '{% url "api_ws_reorder_collections" %}', lovQuick: '{% url "api_ws_lov_quick" %}', autofill: '{% url "api_ws_autofill" %}', lovData: '{% url "api_ws_lov" %}', runs: '{% url "api_ws_runs" %}', brain: '{% url "api_ws_brain" %}', lovPage: '{% url "api_lov_page" %}',
-                auth: '{% url "api_ws_auth" %}', cookies: '{% url "api_ws_cookies" %}', rename: '{% url "api_ws_rename" %}',
+                auth: '{% url "api_ws_auth" %}', cookies: '{% url "api_ws_cookies" %}', jwt: '{% url "api_ws_jwt" %}', rename: '{% url "api_ws_rename" %}',
                 page: '{% url "api_workspace" %}'};
   const $ = id => document.getElementById(id);
   const DATE_FORMATS = {{ date_formats|safe }};           // [{name, pattern, now}] for the date LOV format picker
@@ -3027,6 +3098,7 @@
     document.querySelectorAll('#authTabs [data-atab]').forEach(x => x.classList.toggle('active', x === b));
     document.querySelectorAll('[data-apane]').forEach(p => p.hidden = p.dataset.apane !== b.dataset.atab);
     if (b.dataset.atab === 'cookies') loadCookies();
+    if (b.dataset.atab === 'jwt') fillJwtProjectOptions();
   }));
   $('authHintBtn').addEventListener('click', () => $('authBtn').click());
   $('authBtn').addEventListener('click', async () => {
@@ -3034,6 +3106,66 @@
     await loadAuthOverview();
     showAuthList();
     authModal.show();
+  });
+
+  // ---------- generate JWT ----------
+  function fillJwtEnvOptions(projectId, envId) {
+    const project = authOverview.projects.find(p => String(p.id) === String(projectId));
+    const envs = project ? project.environments : [];
+    $('jwtEnv').innerHTML = envs.length ? envs.map(e => `<option value="${e.id}">${esc(e.name)}</option>`).join('')
+      : '<option value="">No environment</option>';
+    if (envId) $('jwtEnv').value = envId;
+  }
+  function fillJwtProjectOptions() {
+    $('jwtProject').innerHTML = authOverview.projects.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')
+      || '<option value="">Select a project in the top bar first</option>';
+    const projectId = current && current.environment
+      && (authOverview.projects.find(x => x.environments.some(e => e.id === current.environment)) || {}).id;
+    if (projectId) $('jwtProject').value = projectId;
+    fillJwtEnvOptions($('jwtProject').value, current && current.environment);
+  }
+  $('jwtProject').addEventListener('change', () => fillJwtEnvOptions($('jwtProject').value));
+  document.querySelectorAll('#jwtAlg')[0].addEventListener('change', () => {
+    const hmac = $('jwtAlg').value.startsWith('HS');
+    $('jwtSecretRow').hidden = !hmac; $('jwtKeyRow').hidden = hmac;
+  });
+  $('jwtSecretEye').addEventListener('click', () => {
+    const show = $('jwtSecret').type === 'password';
+    $('jwtSecret').type = show ? 'text' : 'password';
+    $('jwtSecretEye').innerHTML = `<i class="bi bi-eye${show ? '-slash' : ''}"></i>`;
+  });
+  $('jwtGenerate').addEventListener('click', async () => {
+    $('jwtError').textContent = ''; $('jwtResult').hidden = true;
+    const alg = $('jwtAlg').value;
+    const out = await postJSON(URLS.jwt, {
+      alg, kid: $('jwtKid').value.trim(), secret: $('jwtSecret').value, private_key: $('jwtKey').value,
+      sub: $('jwtSub').value.trim(), iss: $('jwtIss').value.trim(), aud: $('jwtAud').value.trim(),
+      exp_minutes: $('jwtExp').value, nbf_minutes: $('jwtNbf').value, iat: $('jwtIat').checked, claims: $('jwtClaims').value,
+    });
+    if (!out.ok) { $('jwtError').textContent = out.error || 'Could not generate the token.'; return; }
+    $('jwtToken').value = out.token; $('jwtHeaderOut').textContent = out.header; $('jwtPayloadOut').textContent = out.payload;
+    $('jwtSaveMsg').textContent = '';
+    $('jwtResult').hidden = false;
+  });
+  $('jwtCopy').addEventListener('click', () => { navigator.clipboard.writeText($('jwtToken').value); toast('<i class="bi bi-clipboard-check"></i> Token copied.'); });
+  $('jwtSaveVar').addEventListener('click', async () => {
+    const key = $('jwtVarName').value.trim();
+    if (!/^[\w.\-]{1,200}$/.test(key) || key.startsWith('$')) {
+      $('jwtSaveMsg').innerHTML = '<span class="text-danger">Name: letters, digits, dot, dash or underscore only.</span>'; return;
+    }
+    const scope = $('jwtScope').value;
+    if (scope !== 'globals' && !$('jwtEnv').value) {
+      $('jwtSaveMsg').innerHTML = '<span class="text-danger">Pick a project and environment, or choose Global.</span>'; return;
+    }
+    const res = await fetch(URLS.setVar, {method: 'POST', headers: {'X-CSRFToken': CSRF, 'Content-Type': 'application/json'},
+      body: JSON.stringify({scope, environment: $('jwtEnv').value, key, value: $('jwtToken').value, overwrite: true})});
+    const out = res.ok ? await res.json() : {ok: false, error: `Could not save (HTTP ${res.status}).`};
+    if (out.ok) {
+      $('jwtSaveMsg').innerHTML = `<span class="text-success"><i class="bi bi-check-circle-fill"></i> <code>{% templatetag openvariable %}${esc(out.key)}{% templatetag closevariable %}</code> saved in <b>${esc(out.label)}</b>.</span>`;
+      loadVarScopes();
+    } else {
+      $('jwtSaveMsg').innerHTML = `<span class="text-danger">${esc(out.error || 'Could not save.')}</span>`;
+    }
   });
 
   // open the request named in the URL (?case= / ?item=)

@@ -74,10 +74,23 @@
   {% endif %}
 </div>
 
+<!-- entered only for this run, never saved to the connection -->
+<div class="modal fade" id="pwModal" tabindex="-1"><div class="modal-dialog modal-sm"><div class="modal-content">
+  <div class="modal-header py-2"><h6 class="modal-title fw-bold mb-0"><i class="bi bi-key text-success"></i> Password needed</h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+  <div class="modal-body">
+    <div class="small text-muted mb-2" id="pwText"></div>
+    <input type="password" class="form-control form-control-sm" id="pwInput" autocomplete="off">
+    <div class="small text-danger mt-1" id="pwError"></div>
+  </div>
+  <div class="modal-footer py-2"><button type="button" class="btn btn-sm btn-light border" data-bs-dismiss="modal">Cancel</button>
+    <button type="button" class="btn btn-sm btn-pf" id="pwOk"><i class="bi bi-unlock"></i> Continue</button></div>
+</div></div></div>
+
 {% if project %}
 <script>
 window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url "db_studio_data" %}?project={{ project.pk }}',
-              run: '{% url "db_studio_run" %}', saveStep: '{% url "db_step_save" %}', reorder: '{% url "db_step_reorder" %}'};
+              run: '{% url "db_studio_run" %}', saveStep: '{% url "db_step_save" %}', reorder: '{% url "db_step_reorder" %}',
+              setPassword: '{% url "db_connection_password" %}'};
 </script>
 {% verbatim %}
 <script>
@@ -85,7 +98,7 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
   const PROJECT = DBS.project;
   const CSRF = DBS.csrf;
   const URLS = {explain: '/database-testing/studio/explain/', export: '/database-testing/studio/export/', data: DBS.data, run: DBS.run, saveStep: DBS.saveStep, reorder: DBS.reorder,
-                del: id => '/database-testing/studio/steps/' + id + '/delete/',
+                del: id => '/database-testing/studio/steps/' + id + '/delete/', setPassword: DBS.setPassword,
                 schema: (id, refresh) => '/database-testing/studio/schema/' + id + '/' + (refresh ? '?refresh=1' : '')};
   const KEYWORDS = ['select','from','where','and','or','not','in','like','between','is','null','join','left','right','inner','outer','full','on','group by','order by','having','limit','fetch first','rows only','distinct','count','sum','min','max','avg','case','when','then','else','end','as','union','union all','exists','asc','desc','with','offset','coalesce','nvl','trim','upper','lower','substr','to_char','to_date','cast'];
   let S = {connections: [], steps: [], variables: {}, ops: []};
@@ -110,6 +123,52 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
   function toast(msg, bad) {
     const t = h('div', {class: 'tip', style: 'right:20px;bottom:20px;background:' + (bad ? '#991b1b' : '#166534')}, msg);
     document.body.append(t); setTimeout(() => t.remove(), 2600);
+  }
+  // Writes to the clipboard and reports whether it actually worked (the Clipboard API can fail silently without
+  // this check, e.g. if the page lost focus or the browser blocked it) - never claim "copied" unless it is.
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext !== false) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (e) { /* fall through to the execCommand fallback */ }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.append(ta); ta.focus(); ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch (e) { return false; }
+  }
+
+  // ---------- "password not saved" prompt ----------
+  // Asks once for a connection whose own password is not saved, keeps it in the server's memory for this
+  // session only (never written to the connection), and returns true if a password was given.
+  let pwModal = null;
+  function askPassword(connId, connName, text) {
+    if (!pwModal) pwModal = new bootstrap.Modal($('#pwModal'));
+    $('#pwText').textContent = text || ('The password for "' + connName + '" is not saved. Enter it to continue this session.');
+    $('#pwInput').value = ''; $('#pwError').textContent = '';
+    $('#pwModal').dataset.conn = connId;
+    pwModal.show();
+    setTimeout(() => $('#pwInput').focus(), 300);
+    return new Promise(resolve => {
+      const ok = async () => {
+        const password = $('#pwInput').value;
+        if (!password) { $('#pwError').textContent = 'Enter the password.'; return; }
+        const r = await api(URLS.setPassword, {connection: connId, password});
+        if (!r.ok) { $('#pwError').textContent = r.error || 'Could not set the password.'; return; }
+        cleanup(); pwModal.hide(); resolve(true);
+      };
+      const cancelled = () => { cleanup(); resolve(false); };
+      function cleanup() { $('#pwOk').removeEventListener('click', ok); $('#pwModal').removeEventListener('hidden.bs.modal', cancelled); $('#pwInput').removeEventListener('keydown', onKey); }
+      function onKey(e) { if (e.key === 'Enter') { e.preventDefault(); ok(); } }
+      $('#pwOk').addEventListener('click', ok);
+      $('#pwModal').addEventListener('hidden.bs.modal', cancelled);
+      $('#pwInput').addEventListener('keydown', onKey);
+    });
   }
 
   // ---------- query tabs (the steps that are open; closing a tab does not delete the step) ----------
@@ -210,7 +269,11 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
     const ids = cur.connection === 'all' ? S.connections.map(c => c.id) : [cur.connection];
     for (const id of ids) {
       const c = S.connections.find(x => x.id === id); if (!c) continue;
-      const r = await api(URLS.schema(id, refresh));
+      let r = await api(URLS.schema(id, refresh));
+      if (r.need_password) {
+        const given = await askPassword(id, c.name, r.error);
+        if (given) r = await api(URLS.schema(id, refresh));
+      }
       (r.tables || []).forEach(t => tables.push({schema: t.schema, name: t.name, columns: t.columns, db: c.name}));
       if (!r.ok && r.error) toast(c.name + ': ' + r.error, true);
     }
@@ -246,13 +309,20 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
       h('div', {class: 'd-flex flex-wrap align-items-center gap-2 mb-2'}, name, dbSel, findWrap,
         h('button', {class: 'btn btn-sm btn-light border', title: 'Reload tables from the database', onclick: () => loadTables(true).then(() => toast('Tables refreshed.'))}, h('i', {class: 'bi bi-arrow-repeat'})),
         h('small', {class: 'text-muted', id: 'tableCount'}, tables.length + ' tables'),
+        h('label', {class: 'form-check small text-nowrap mb-0 ms-2', title: "Rewrites column LIKE 'pattern' as UPPER(column) LIKE UPPER('pattern') before running, so 'baig', 'Baig' and 'BAIG' all match the same rows. Only plain LIKE comparisons are touched."},
+          h('input', {type: 'checkbox', id: 'ignoreCase', class: 'form-check-input', checked: !!(cur && cur.ignore_case), onchange: e => { cur.ignore_case = e.target.checked; }}), ' Aa Ignore case (LIKE)'),
         h('span', {class: 'ms-auto d-flex gap-2'},
-          h('button', {class: 'btn btn-sm btn-outline-pf', onclick: () => run(false)}, h('i', {class: 'bi bi-play'}), ' Run query'),
-          h('button', {class: 'btn btn-sm btn-light border', title: 'Show how the database would run this SELECT, without running it', onclick: explain}, h('i', {class: 'bi bi-diagram-2'}), ' Explain'),
-          h('button', {class: 'btn btn-sm btn-pf', title: 'Run and write the variables that have Keep ticked into the project Variables', onclick: () => run(true)}, h('i', {class: 'bi bi-play-fill'}), ' Run & save variables'),
-          h('button', {class: 'btn btn-sm btn-light border', onclick: async () => { collect(); if (await persist(cur)) renderSteps(); }}, h('i', {class: 'bi bi-floppy'}), ' Save step'),
+          h('button', {id: 'runBtn', class: 'btn btn-sm btn-outline-pf', title: 'Ctrl+Enter - select some text first to run only that', onclick: () => run(false)}, h('i', {class: 'bi bi-play'}), ' Run query'),
+          h('button', {class: 'btn btn-sm btn-light border', title: 'Show how the database would run this SELECT, without running it (also honours a selection)', onclick: explain}, h('i', {class: 'bi bi-diagram-2'}), ' Explain'),
+          h('button', {id: 'runSaveBtn', class: 'btn btn-sm btn-pf', title: 'Ctrl+Shift+Enter - run the whole query and write the variables that have Keep ticked into the project Variables', onclick: () => run(true)}, h('i', {class: 'bi bi-play-fill'}), ' Run & save variables'),
+          h('button', {class: 'btn btn-sm btn-light border', title: 'Ctrl+S', onclick: async () => { collect(); if (await persist(cur)) renderSteps(); }}, h('i', {class: 'bi bi-floppy'}), ' Save step'),
           h('button', {class: 'btn btn-sm btn-light border', title: 'Save this SELECT as a scheduled Data Quality query', onclick: saveAsQuality}, h('i', {class: 'bi bi-shield-check'}), ' Save as Data Quality'))),
-      box, testBox, out));
+      box, testBox, out,
+      h('div', {class: 'small text-muted mt-2'}, h('b', {}, 'Tip:'), ' select part of the query to run just that. ',
+        h('span', {class: 'text-nowrap'}, h('kbd', {}, 'Ctrl+Enter'), ' run'), ' · ',
+        h('span', {class: 'text-nowrap'}, h('kbd', {}, 'Ctrl+Shift+Enter'), ' run & save'), ' · ',
+        h('span', {class: 'text-nowrap'}, h('kbd', {}, 'Ctrl+S'), ' save step'), ' · ',
+        h('span', {class: 'text-nowrap'}, h('kbd', {}, 'Ctrl+Space'), ' suggestions'))));
     root.append(h('div', {class: 'row g-3'},
       h('div', {class: 'col-lg-6'}, h('div', {class: 'panel', id: 'varCard'})),
       h('div', {class: 'col-lg-6'}, h('div', {class: 'panel', id: 'chkCard'}))));
@@ -278,12 +348,23 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
   }
   function attachEditor(ta, pre, ac, testBox) {
     const paint = () => { pre.innerHTML = highlight(ta.value); pre.scrollTop = ta.scrollTop; renderTestInputs(ta, testBox); };
-    ta.addEventListener('input', () => { paint(); suggest(ta, ac); });
+    const syncRunLabel = () => {
+      const sel = selectedSql(ta); const runBtn = $('#runBtn'), saveBtn = $('#runSaveBtn');
+      if (!runBtn) return;
+      runBtn.innerHTML = ''; runBtn.append(h('i', {class: 'bi bi-play'}), sel ? ' Run selection (' + sel.length + ' chars)' : ' Run query');
+      if (saveBtn) saveBtn.disabled = !!sel;
+      saveBtn && (saveBtn.title = sel ? 'Select nothing (or the whole query) to run & save variables' : 'Ctrl+Shift+Enter - run the whole query and write the variables that have Keep ticked into the project Variables');
+    };
+    ta.addEventListener('input', () => { paint(); suggest(ta, ac); syncRunLabel(); });
     ta.addEventListener('scroll', () => { pre.scrollTop = ta.scrollTop; });
-    ta.addEventListener('click', () => { ac.style.display = 'none'; });
+    ta.addEventListener('click', () => { ac.style.display = 'none'; syncRunLabel(); });
+    ta.addEventListener('keyup', syncRunLabel);
+    ta.addEventListener('mouseup', syncRunLabel);
     ta.addEventListener('blur', () => setTimeout(() => { ac.style.display = 'none'; }, 150));
     ta.addEventListener('keydown', e => {
       if (e.key === ' ' && e.ctrlKey) { e.preventDefault(); suggest(ta, ac, true); return; }
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); ac.style.display = 'none'; run(e.shiftKey); return; }
+      if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) { e.preventDefault(); collect(); persist(cur).then(ok => ok && renderSteps()); return; }
       if (ac.style.display === 'none') return;
       const items = [...ac.children]; let i = items.findIndex(x => x.classList.contains('on'));
       if (e.key === 'ArrowDown') { e.preventDefault(); i = (i + 1) % items.length; }
@@ -304,7 +385,7 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
       tip.style.left = (e.clientX + 12) + 'px'; tip.style.top = (e.clientY + 14) + 'px'; tip.style.display = '';
     });
     ta.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
-    paint();
+    paint(); syncRunLabel();
   }
   function renderTestInputs(ta, box) {
     const names = [...new Set([...ta.value.matchAll(/\{\{\s*([\w.\-$]+)\s*\}\}/g)].map(m => m[1]))];
@@ -377,30 +458,64 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
   }
 
   // ---------- run + results ----------
+  // Highlight part of the query and only that part runs - like every real SQL IDE. Otherwise the whole box runs.
+  function selectedSql(ta) {
+    const text = ta.value.slice(ta.selectionStart, ta.selectionEnd).trim();
+    return text || null;
+  }
+  // "Aa Ignore case": col LIKE 'pattern' -> UPPER(col) LIKE UPPER('pattern'), so 'baig' finds 'Baig' and 'BAIG' too.
+  // Only touches a plain "<column> [NOT] LIKE '<text>'" - a LIKE against a bind variable or a subquery is left alone.
+  const LIKE_RE = /([\w$#."]+)(\s+(?:NOT\s+)?LIKE\s+)('(?:[^']|'')*')/gi;
+  function applyIgnoreCase(sql) {
+    return sql.replace(LIKE_RE, (m, col, like, lit) => `UPPER(${col})${like}UPPER(${lit})`);
+  }
   async function run(commit) {
     collect(); const out = $('#out');
-    const conn = S.connections.find(c => c.id === cur.connection);
-    if (!/^\s*[(]*\s*(select|with|show|explain|describe|desc|values)\b/i.test(cur.sql) && !(conn && conn.read_only) &&
-        !confirm('This statement can change data or structure' + (conn ? ' in "' + conn.name + '"' : '') + '. Run it?')) return;
-    out.replaceChildren(h('div', {class: 'text-muted small'}, 'Running...'));
-    const body = {project: PROJECT, connection: cur.connection, sql: cur.sql, variables: cur.variables, checks: cur.checks, test_values: cur.test_values, commit};
+    const ta = $('#sql'), sel = selectedSql(ta); let sql = sel || cur.sql;
+    if (!sql.trim()) { out.replaceChildren(h('div', {class: 'alert alert-warning small mb-0'}, 'Write (or select) a query first.')); return; }
+    const ignoreCase = !!cur.ignore_case; if (ignoreCase) sql = applyIgnoreCase(sql);
+    out.replaceChildren(h('div', {class: 'text-muted small'}, sel ? 'Running the selected text (' + sel.length + ' chars)...' : 'Running...'));
+    // The server decides whether a statement is risky and asks for confirmation (needs_confirm below) - this is the
+    // only gate: a client-side guess here could miss a leading comment and silently stop the query from running.
+    const body = {project: PROJECT, connection: cur.connection, sql, variables: sel ? [] : cur.variables, checks: sel ? [] : cur.checks, test_values: cur.test_values, commit: commit && !sel};
     let r = await api(URLS.run, body);
+    if (r.need_password && r.connection_id) {
+      const given = await askPassword(r.connection_id, r.database, r.error);
+      if (!given) { out.replaceChildren(h('div', {class: 'alert alert-warning small mb-0'}, 'Not run: ' + r.error)); return; }
+      r = await api(URLS.run, body);
+    }
     if (r.needs_confirm) {              // the server's policy found the statement risky: ask, then run it with confirmation
       if (!confirm(r.error)) { out.replaceChildren(h('div', {class: 'alert alert-warning small mb-0'}, 'Not run: ' + r.error)); return; }
       r = await api(URLS.run, Object.assign({confirm: true}, body));
     }
+    r.ranSelection = !!sel; r.ranIgnoreCase = ignoreCase;
     lastRun = r;
-    if (commit) { const d = await api(URLS.data); if (d.ok) S.variables = d.variables; }
-    renderResult(r, commit); renderCards();
+    if (commit && !sel) { const d = await api(URLS.data); if (d.ok) S.variables = d.variables; }
+    renderResult(r, commit && !sel); renderCards();
   }
   function renderResult(r, commit) {
     const out = $('#out'); out.innerHTML = '';
-    if (!r.result) { out.append(h('div', {class: 'alert alert-danger small mb-0'}, h('i', {class: 'bi bi-x-circle-fill'}), ' ', r.error || 'The query failed.')); return; }
+    const selNote = r.ranSelection ? h('div', {class: 'small text-success mb-1'}, h('i', {class: 'bi bi-cursor-text'}), ' Ran only the text you had selected.') : '';
+    const ciNote = r.ranIgnoreCase ? h('div', {class: 'small text-success mb-1'}, h('i', {class: 'bi bi-fonts'}), ' Ignore case was on: every LIKE matched regardless of upper/lower case.') : '';
+    if (ciNote) out.append(ciNote);
+    if (!r.result) { out.append(selNote, h('div', {class: 'alert alert-danger small mb-0'}, h('i', {class: 'bi bi-x-circle-fill'}), ' ', r.error || 'The query failed.')); return; }
     const res = r.result;
     if (!res.columns.length) {
-      out.append(h('div', {class: 'alert alert-success small mb-0'}, h('i', {class: 'bi bi-check-circle-fill'}), ' Statement executed on ', h('b', {}, r.database),
+      out.append(selNote, h('div', {class: 'alert alert-success small mb-0'}, h('i', {class: 'bi bi-check-circle-fill'}), ' Statement executed on ', h('b', {}, r.database),
         ' in ' + res.ms + ' ms' + (res.rowcount ? ' · ' + res.rowcount + ' row(s) affected' : '') + (res.changed ? ' · committed' : '') + '.'));
       return;
+    }
+    out.append(selNote);
+    if (!res.rows.length) {
+      const m = (res.sql || '').match(/'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'/i);
+      if (m) {
+        const hex = m[1].replace(/-/g, '').toUpperCase();
+        out.append(h('div', {class: 'alert alert-warning small'}, h('i', {class: 'bi bi-lightbulb'}),
+          ' No rows matched "', h('code', {}, m[1]), '". If this column is a RAW / GUID column, Oracle needs the plain hex form, not the dashed one. Try ',
+          h('code', {}, "'" + hex + "'"), ' instead (or ', h('code', {}, "HEXTORAW('" + hex + "')"), ').'));
+      } else {
+        out.append(h('div', {class: 'alert alert-light border small'}, h('i', {class: 'bi bi-info-circle'}), ' The query ran without error and matched 0 rows - nothing qualified your WHERE condition.'));
+      }
     }
     out.append(h('div', {class: 'small text-muted mb-1'}, res.rows.length + ' row(s)' + (res.truncated ? ' (first ' + res.rows.length + ' shown)' : '') + ' in ' + res.ms + ' ms on ',
       h('b', {}, r.database), r.checks.length ? '  ·  ' + r.passed + '/' + r.checks.length + ' checks passed' : '',
@@ -425,8 +540,15 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
   }
   async function explain() {
     collect(); const out = $('#out');
+    const sel = selectedSql($('#sql'));
+    let sql = sel || cur.sql; if (cur.ignore_case) sql = applyIgnoreCase(sql);
     out.replaceChildren(h('div', {class: 'text-muted small'}, 'Asking the database for its plan...'));
-    const r = await api(URLS.explain, {project: PROJECT, connection: cur.connection, sql: cur.sql, test_values: cur.test_values});
+    const body = {project: PROJECT, connection: cur.connection, sql, test_values: cur.test_values};
+    let r = await api(URLS.explain, body);
+    if (r.need_password && r.connection_id) {
+      const given = await askPassword(r.connection_id, r.database, r.error);
+      if (given) r = await api(URLS.explain, body);
+    }
     out.innerHTML = '';
     if (!r.ok) { out.append(h('div', {class: 'alert alert-danger small mb-0'}, h('i', {class: 'bi bi-x-circle-fill'}), ' ', r.error || 'Could not get the plan.')); return; }
     out.append(h('div', {class: 'small text-muted mb-1'}, 'Plan on ', h('b', {}, r.database), ' in ' + r.plan.ms + ' ms. The query was not run.'));
@@ -434,11 +556,23 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
     else out.append(h('div', {class: 'grid-wrap'}, h('table', {class: 'table table-sm mb-0'}, h('thead', {}, h('tr', {}, r.plan.columns.map(c => h('th', {}, c)))),
       h('tbody', {}, r.plan.rows.map(row => h('tr', {}, row.map(v => h('td', {}, v === null ? 'NULL' : String(v)))))))));
   }
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   function cellMenu(e, column, row, value) {
     document.querySelectorAll('.pop').forEach(p => p.remove());
     const nameIn = h('input', {class: 'form-control form-control-sm', placeholder: 'variable name', value: column.toLowerCase().replace(/[^a-z0-9_]/g, '_')});
+    const looksUuid = typeof value === 'string' && UUID_RE.test(value);
     const pop = h('div', {class: 'pop', style: 'left:' + Math.min(e.clientX, innerWidth - 290) + 'px;top:' + Math.min(e.clientY + 8, innerHeight - 190) + 'px'},
       h('div', {class: 'fw-semibold mb-1'}, column + ' · row ' + row), h('div', {class: 'text-muted text-break mb-2'}, value === null ? 'NULL' : String(value).slice(0, 120)),
+      h('button', {class: 'btn btn-sm btn-light border w-100 mb-2', onclick: async () => {
+        const ok = await copyText(value === null ? '' : String(value));
+        pop.remove();
+        if (ok) toast('Value copied.'); else toast('Could not copy automatically. Select the value above and press Ctrl+C.', true);
+      }}, h('i', {class: 'bi bi-clipboard'}), ' Copy value'),
+      looksUuid ? h('button', {class: 'btn btn-sm btn-light border w-100 mb-2', title: 'This looks like a RAW/GUID column shown as readable text. Use this form in a WHERE clause.', onclick: async () => {
+        const ok = await copyText(value.replace(/-/g, '').toUpperCase());
+        pop.remove();
+        if (ok) toast('Copied as hex (for SQL WHERE).'); else toast('Could not copy automatically.', true);
+      }}, h('i', {class: 'bi bi-code-slash'}), ' Copy as hex (for SQL WHERE)') : '',
       nameIn,
       h('button', {class: 'btn btn-sm btn-pf w-100 mt-2', onclick: () => {
         const n = nameIn.value.trim(); if (!n) return;
@@ -498,7 +632,11 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
   }
   async function loadCategory(key) {
     expData[key] = {loading: true}; renderExplorerTree();
-    const r = await api('/database-testing/studio/explorer/' + expDb + '/' + key + '/');
+    let r = await api('/database-testing/studio/explorer/' + expDb + '/' + key + '/');
+    if (r.need_password) {
+      const given = await askPassword(expDb, r.connection_name, r.error);
+      if (given) r = await api('/database-testing/studio/explorer/' + expDb + '/' + key + '/');
+    }
     expData[key] = r.ok ? {items: r.items, supported: r.supported} : {error: r.error};
     renderExplorerTree();
   }
@@ -539,7 +677,12 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
     });
   }
   async function showDefinition(cat, item) {
-    const r = await api('/database-testing/studio/explorer/' + expDb + '/definition/?category=' + cat.key + '&schema=' + encodeURIComponent(item.schema) + '&name=' + encodeURIComponent(item.name));
+    const url = '/database-testing/studio/explorer/' + expDb + '/definition/?category=' + cat.key + '&schema=' + encodeURIComponent(item.schema) + '&name=' + encodeURIComponent(item.name);
+    let r = await api(url);
+    if (r.need_password) {
+      const given = await askPassword(expDb, r.connection_name, r.error);
+      if (given) r = await api(url);
+    }
     const text = r.ok ? (r.text || '(empty)') : r.error;
     const back = h('div', {style: 'position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:1090;display:flex;align-items:center;justify-content:center;padding:16px', onclick: e => { if (e.target === back) back.remove(); }},
       h('div', {class: 'bg-white rounded p-3', style: 'width:760px;max-width:100%;max-height:88vh;display:flex;flex-direction:column'},

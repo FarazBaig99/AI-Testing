@@ -214,8 +214,8 @@ def login(client, start_url, username, password, login_url=''):
 
 
 # ------------------------------------------------------------------ crawl
-def crawl(start_url, username='', password='', login_url='', max_pages=200, include_external=False, verify_ssl=True,
-          delay=0.15, timeout=15, max_links=3000, should_stop=lambda: False, progress=lambda **k: None):
+def crawl(start_url, username='', password='', login_url='', include_external=False, verify_ssl=True,
+          delay=0.15, timeout=15, max_links=20000, should_stop=lambda: False, progress=lambda **k: None):
     """Walk the application. Returns {'ok', 'message', 'logged_in', 'results': {url: rec}, 'pages', 'limit_hit'}.
 
     rec = {kind, status, error, ms, final_url, found_on, count, text, skipped}.
@@ -253,10 +253,7 @@ def crawl(start_url, username='', password='', login_url='', max_pages=200, incl
         rec = results[url]
         if len(results) > max_links:
             limit_hit = True
-            break
-        if is_page and pages >= max_pages:
-            limit_hit = True
-            rec['skipped'] = f'Not crawled: page limit of {max_pages} reached'
+            rec['skipped'] = f'Not crawled: the safety limit of {max_links} addresses was reached'
             continue
         if RISKY.search(urllib.parse.unquote(url)):
             rec['skipped'] = 'Not opened: address looks like logout / delete, which could change data or end the session'

@@ -30,6 +30,37 @@ def playwright_available():
         return False
 
 
+# Chrome's own network error codes, translated into something a tester can act on. This is never a BaigNova bug:
+# the browser genuinely could not reach the address, usually because of VPN / network / certificate trust.
+NET_ERRORS = [
+    ('ERR_CONNECTION_TIMED_OUT', 'the connection timed out'),
+    ('ERR_NAME_NOT_RESOLVED', 'the address could not be resolved (DNS) - check it is typed correctly'),
+    ('ERR_CONNECTION_REFUSED', 'the connection was refused - the application may be down, or a firewall is blocking it'),
+    ('ERR_CONNECTION_RESET', 'the connection was reset partway through'),
+    ('ERR_PROXY_CONNECTION_FAILED', 'the configured proxy could not be reached'),
+    ('ERR_TUNNEL_CONNECTION_FAILED', 'the configured proxy could not be reached'),
+    ('ERR_SSL_PROTOCOL_ERROR', 'a TLS/SSL error occurred while connecting'),
+    ('ERR_CERT_', "the site's certificate was rejected"),
+    ('ERR_NETWORK_CHANGED', 'the network changed while connecting'),
+    ('ERR_INTERNET_DISCONNECTED', 'this computer has no internet/network connection right now'),
+]
+
+
+def _goto_error(exc, url):
+    """A clear sentence for a Page.goto failure, or None when it is not a recognised network error."""
+    text = str(exc)
+    host = urlsplit(url).hostname or url
+    for code, why in NET_ERRORS:
+        if code in text:
+            return (f'Could not reach "{host}": {why}. This is a network problem, not a BaigNova one: check you are '
+                    f'connected to the VPN / network this address needs, and that {url} opens in your own browser '
+                    'right now. If it does open there but not here, a corporate VPN helper tied only to your regular '
+                    'browser profile may be the reason.')
+    if 'Timeout' in text and 'exceeded' in text:
+        return f'"{url}" did not finish loading in time. The site (or the VPN to reach it) may be slow right now; try again.'
+    return None
+
+
 def safe_url(url):
     """Path plus the names of the query parameters (values can hold tokens, so they are dropped)."""
     parts = urlsplit(url or '')
@@ -93,7 +124,10 @@ class PlaywrightDriver:
         self.page.on('response', lambda r: self._on_response(r, emit))
         self.page.on('framenavigated', lambda f: emit('ui', {'action': 'open page', 'target': safe_url(f.url), 'tag': 'page',
                                                              'page': safe_url(f.url)}) if f == self.page.main_frame else None)
-        self.page.goto(url, wait_until='domcontentloaded', timeout=30000)
+        try:
+            self.page.goto(url, wait_until='domcontentloaded', timeout=45000)
+        except Exception as exc:
+            raise QmError(_goto_error(exc, url) or f'Could not open "{url}": {str(exc)[:300]}') from exc
 
     def _on_request(self, request):
         if request.resource_type in ('xhr', 'fetch'):

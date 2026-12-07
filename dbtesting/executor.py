@@ -23,6 +23,37 @@ class QueryError(Exception):
     """A problem a tester can act on (never contains credentials)."""
 
 
+class PasswordRequired(QueryError):
+    """"Save password" is off for this connection and no password was given for this run."""
+
+
+# A password typed in for one run of a connection whose own password is not saved. Kept only in this server
+# process's memory (cleared on restart) and never written to the database - the point of "Save password" being off.
+_RUNTIME_PASSWORDS = {}
+
+
+def set_runtime_password(conn_id, password):
+    if password:
+        _RUNTIME_PASSWORDS[conn_id] = password
+    else:
+        _RUNTIME_PASSWORDS.pop(conn_id, None)
+
+
+def clear_runtime_password(conn_id):
+    _RUNTIME_PASSWORDS.pop(conn_id, None)
+
+
+def effective_password(c):
+    return c.password or _RUNTIME_PASSWORDS.get(c.pk, '')
+
+
+def needs_password(c):
+    """True when this connection has no password available (saved or given for this run) but is configured with a
+    user name, so the database is almost certain to refuse it. sqlite and file databases never need one."""
+    return (c.db_type not in ('sqlite',) and not DB_TYPES.get(c.db_type, {}).get('file')
+            and bool(c.username) and not effective_password(c))
+
+
 def is_query(sql):
     return bool(QUERY_START.match(sql or ''))
 
@@ -39,7 +70,10 @@ def open_conn(c, readonly=False):
         return sqlite3.connect(f'file:{c.database}?mode={"ro" if readonly else "rw"}', uri=True, timeout=QUERY_TIMEOUT)
     if not DB_TYPES.get(t, {}).get('driver'):
         raise QueryError(f'Running queries on {DB_TYPES.get(t, {}).get("label", t)} is not supported yet.')
-    conn = connect._open(t, c.host, c.port or DB_TYPES[t]['port'], c.database, c.username, c.password, opts)
+    if needs_password(c):
+        raise PasswordRequired(f'The password for "{c.name}" is not saved ("Save password" is off). '
+                               'Enter it to run this (it is kept only for this session, never saved).')
+    conn = connect._open(t, c.host, c.port or DB_TYPES[t]['port'], c.database, c.username, effective_password(c), opts)
     cur = conn.cursor()
     try:
         if t == 'postgresql':

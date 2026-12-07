@@ -6,7 +6,7 @@ from django.shortcuts import get_object_or_404, render
 from django.views.decorators.http import require_POST
 
 from . import explorer, export, schema, studio
-from .executor import NotReadOnly, QueryError
+from .executor import NotReadOnly, PasswordRequired, QueryError, clear_runtime_password, set_runtime_password
 from .models import DB_TYPES, DbConnection, DbStep
 from projects.models import Project
 
@@ -84,6 +84,14 @@ def studio_data(request):
     })
 
 
+def _query_error(exc, conn, extra=None):
+    out = {'ok': False, 'error': str(exc), 'need_password': isinstance(exc, PasswordRequired),
+          'connection': conn.pk, 'connection_name': conn.name}
+    if extra:
+        out.update(extra)
+    return JsonResponse(out)
+
+
 @login_required
 def schema_data(request, conn_id):
     c = get_object_or_404(DbConnection, pk=conn_id)
@@ -91,7 +99,7 @@ def schema_data(request, conn_id):
         try:
             schema.refresh(c)
         except QueryError as exc:
-            return JsonResponse({'ok': False, 'error': str(exc), 'tables': schema.tables_of(c)})
+            return _query_error(exc, c, {'tables': schema.tables_of(c)})
     return JsonResponse({'ok': True, 'tables': schema.tables_of(c)})
 
 
@@ -101,7 +109,7 @@ def explorer_list(request, conn_id, category):
     try:
         items = explorer.list_objects(c, category)
     except QueryError as exc:
-        return JsonResponse({'ok': False, 'error': str(exc)})
+        return _query_error(exc, c)
     return JsonResponse({'ok': True, 'supported': items is not None, 'items': items or []})
 
 
@@ -112,8 +120,25 @@ def explorer_definition(request, conn_id):
         text = explorer.definition(c, request.GET.get('category', ''), request.GET.get('schema', ''),
                                    request.GET.get('name', ''))
     except QueryError as exc:
-        return JsonResponse({'ok': False, 'error': str(exc)})
+        return _query_error(exc, c)
     return JsonResponse({'ok': True, 'text': text})
+
+
+@login_required
+@require_POST
+def connection_password(request):
+    """A password typed in for one run of a connection whose own password is not saved. Kept in memory for this
+    server process only (never written to the connection record) until it is cleared or the server restarts."""
+    data = _body(request)
+    c = get_object_or_404(DbConnection, pk=data.get('connection') or 0)
+    if data.get('clear'):
+        clear_runtime_password(c.pk)
+        return JsonResponse({'ok': True})
+    password = str(data.get('password') or '')
+    if not password:
+        return JsonResponse({'ok': False, 'error': 'Enter the password.'})
+    set_runtime_password(c.pk, password)
+    return JsonResponse({'ok': True})
 
 
 @login_required

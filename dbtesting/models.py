@@ -191,6 +191,7 @@ class QmSession(models.Model):
     app_url = models.CharField(max_length=500)
     watch_user = models.CharField(max_length=200, blank=True)     # application DB user/schema to watch (optional)
     slow_ms = models.PositiveIntegerField(default=1000)
+    use_profile = models.BooleanField(default=False)   # open the tester's own Chrome profile (its logins, extensions, VPN helper)
     status = models.CharField(max_length=10, choices=STATUS, default='starting')
     error = models.CharField(max_length=500, blank=True)
     created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)

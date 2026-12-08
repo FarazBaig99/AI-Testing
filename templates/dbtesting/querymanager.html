@@ -115,9 +115,13 @@ window.QM = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url 
         lab('Application URL (the login page, if it has one) *', inp('url', 'https://qa-app.example.gov.pk/login'), 'col-md-6'),
         lab('Slow query limit (ms)', Object.assign(inp('slow_ms', '1000', 'number'), {value: 1000}), 'col-md-3'),
         lab('Session name (optional)', inp('name', 'Create GHA flow'), 'col-md-5')),
+      h('label', {class: 'form-check small mt-2 d-block'},
+        (f.use_profile = h('input', {type: 'checkbox', class: 'form-check-input'})),
+        ' Use my own Chrome (same logins, extensions, VPN/proxy helper) ',
+        h('span', {class: 'text-muted'}, '- close every other Chrome window first; a profile cannot be open twice at once')),
       h('div', {class: 'small text-muted mt-2'}, 'A separate Chrome window opens on this computer with that URL. Log in there yourself, then use the application as normal: every query that runs behind your actions (tables, views, stored procedures...) appears here. Nothing appears for what the database does not run. Literal values in SQL are hidden.'),
       h('button', {class: 'btn btn-pf mt-3', onclick: async () => {
-        const r = await api(QM.start, {project: PROJECT, connection: db.value, url: f.url.value, slow_ms: f.slow_ms.value, name: f.name.value});
+        const r = await api(QM.start, {project: PROJECT, connection: db.value, url: f.url.value, slow_ms: f.slow_ms.value, name: f.name.value, use_profile: f.use_profile.checked});
         if (!r.ok) { toast(r.error || 'Could not start.', true); return; }
         await reloadData(); open(r.session.id);
       }}, h('i', {class: 'bi bi-play-fill'}), ' Start session')));

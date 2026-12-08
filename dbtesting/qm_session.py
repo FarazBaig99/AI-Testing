@@ -3,6 +3,7 @@ database poller per watched database records the SQL behind the user's actions. 
 themselves in that window; no application credentials ever pass through BaigNova. Everything runs in one background
 thread inside the server, because Playwright's sync API must stay in the thread that started it."""
 import logging
+import os
 import threading
 import time
 from urllib.parse import urlsplit
@@ -92,12 +93,29 @@ INIT_SCRIPT = r"""
 """
 
 
+def default_chrome_profile():
+    """The Chrome profile this computer's user already browses with (cookies, logins, extensions, any corporate
+    access helper). Windows only for now. None when it cannot be found."""
+    base = os.environ.get('LOCALAPPDATA')
+    if not base:
+        return None
+    path = os.path.join(base, 'Google', 'Chrome', 'User Data')
+    return path if os.path.isdir(path) else None
+
+
+def _profile_locked(user_data_dir):
+    """True while Chrome itself is already running on this profile (its own lock file is held)."""
+    lock = os.path.join(user_data_dir, 'lockfile') if os.name != 'nt' else os.path.join(user_data_dir, 'SingletonLock')
+    return os.path.exists(lock)
+
+
 class PlaywrightDriver:
     """Drives Chrome/Edge installed on this machine; no browser download is needed."""
 
-    def __init__(self, headless=False):
+    def __init__(self, headless=False, use_profile=False):
         self.headless = headless
-        self.pw = self.browser = self.page = None
+        self.use_profile = use_profile
+        self.pw = self.browser = self.context = self.page = None
         self.started = {}
 
     def start(self, url, emit):
@@ -106,17 +124,34 @@ class PlaywrightDriver:
         except ImportError:
             raise QmError('Playwright is not installed on the server. Run: pip install playwright '
                           '(it uses the Chrome or Edge already on this computer).')
+        profile = None
+        if self.use_profile:
+            profile = default_chrome_profile()
+            if not profile:
+                raise QmError('Could not find your Chrome profile on this computer (only Windows is supported for this option).')
+            if _profile_locked(profile):
+                raise QmError('Your own Chrome is open with this profile. Close every Chrome window first, then start the '
+                              'session again - a profile cannot be used by two Chrome windows at the same time.')
         self.pw = sync_playwright().start()
-        last = None
-        for channel in ('chrome', 'msedge'):
+        if self.use_profile:
             try:
-                self.browser = self.pw.chromium.launch(channel=channel, headless=self.headless)
-                break
+                self.context = self.pw.chromium.launch_persistent_context(
+                    profile, channel='chrome', headless=self.headless, no_viewport=not self.headless)
             except Exception as exc:
-                last = exc
-        if self.browser is None:
-            raise QmError('Chrome or Edge could not be started: ' + str(last)[:200])
-        context = self.browser.new_context(no_viewport=not self.headless)
+                raise QmError('Could not open your Chrome profile: ' + str(exc)[:300]) from exc
+            self.browser = self.context.browser
+        else:
+            last = None
+            for channel in ('chrome', 'msedge'):
+                try:
+                    self.browser = self.pw.chromium.launch(channel=channel, headless=self.headless)
+                    break
+                except Exception as exc:
+                    last = exc
+            if self.browser is None:
+                raise QmError('Chrome or Edge could not be started: ' + str(last)[:200])
+            self.context = self.browser.new_context(no_viewport=not self.headless)
+        context = self.context
         context.expose_function('__qmEvent', lambda p: emit('ui', {k: str(v)[:100] for k, v in (p or {}).items()}))
         context.add_init_script(INIT_SCRIPT)
         self.page = context.new_page()
@@ -146,12 +181,15 @@ class PlaywrightDriver:
 
     def alive(self):
         try:
-            return self.browser.is_connected() and not self.page.is_closed()
+            if self.page.is_closed():
+                return False
+            return self.browser.is_connected() if self.browser is not None else bool(self.context.pages)
         except Exception:
             return False
 
     def close(self):
-        for thing, method in ((self.browser, 'close'), (self.pw, 'stop')):
+        # browser is None for a persistent context (launch_persistent_context); closing the context is enough.
+        for thing, method in ((self.browser, 'close'), (self.context if self.use_profile else None, 'close'), (self.pw, 'stop')):
             try:
                 if thing is not None:
                     getattr(thing, method)()
@@ -268,13 +306,13 @@ def pollers_for(session):
     return pollers
 
 
-def start_session(session, headless=False, driver=None, pollers=None):
+def start_session(session, headless=False, use_profile=False, driver=None, pollers=None):
     """Create the runner for `session` and start it. Raises QmError when the pieces are missing."""
     pollers = pollers or pollers_for(session)
     if driver is None and not playwright_available():
         raise QmError('Playwright is not installed on the server. Run: pip install playwright '
                       '(it uses the Chrome or Edge already on this computer).')
-    runner = SessionRunner(session.pk, driver or PlaywrightDriver(headless=headless), pollers)
+    runner = SessionRunner(session.pk, driver or PlaywrightDriver(headless=headless, use_profile=use_profile), pollers)
     RUNNERS[session.pk] = runner
     runner.start()
     return runner

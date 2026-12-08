@@ -794,6 +794,54 @@ class RunnerTests(QualityBase):
     def test_goto_error_returns_none_for_an_unrecognised_failure(self):
         self.assertIsNone(qm_session._goto_error(Exception('something else entirely'), 'https://x.example/'))
 
+    def test_default_chrome_profile_missing_when_no_local_appdata(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(qm_session.default_chrome_profile())
+
+    def test_default_chrome_profile_missing_when_folder_does_not_exist(self):
+        with mock.patch.dict(os.environ, {'LOCALAPPDATA': '/no/such/place/zzz'}):
+            self.assertIsNone(qm_session.default_chrome_profile())
+
+    def test_default_chrome_profile_found(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, 'Google', 'Chrome', 'User Data'))
+            with mock.patch.dict(os.environ, {'LOCALAPPDATA': tmp}):
+                self.assertEqual(qm_session.default_chrome_profile(), os.path.join(tmp, 'Google', 'Chrome', 'User Data'))
+
+    def test_profile_option_refuses_when_no_profile_can_be_found(self):
+        driver = qm_session.PlaywrightDriver(headless=True, use_profile=True)
+        with mock.patch.object(qm_session, 'default_chrome_profile', return_value=None):
+            with self.assertRaises(qm_session.QmError) as ctx:
+                driver.start('https://x.example/', lambda *a: None)
+        self.assertIn('Could not find your Chrome profile', str(ctx.exception))
+
+    def test_profile_option_refuses_when_chrome_already_has_it_open(self):
+        driver = qm_session.PlaywrightDriver(headless=True, use_profile=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, 'Google', 'Chrome', 'User Data'))
+            open(os.path.join(tmp, 'Google', 'Chrome', 'User Data', 'SingletonLock'), 'w').close()
+            with mock.patch.dict(os.environ, {'LOCALAPPDATA': tmp}):
+                with self.assertRaises(qm_session.QmError) as ctx:
+                    driver.start('https://x.example/', lambda *a: None)
+        self.assertIn('Close every Chrome window', str(ctx.exception))
+
+    def test_profile_option_launches_a_persistent_context_on_the_found_profile(self):
+        driver = qm_session.PlaywrightDriver(headless=True, use_profile=True)
+        fake_context, fake_page, fake_pw = mock.Mock(), mock.Mock(), mock.Mock()
+        fake_context.new_page.return_value = fake_page
+        fake_context.browser = None
+        fake_page.goto.side_effect = Exception('net::ERR_CONNECTION_TIMED_OUT')
+        fake_pw.chromium.launch_persistent_context.return_value = fake_context
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, 'Google', 'Chrome', 'User Data'))
+            with mock.patch.dict(os.environ, {'LOCALAPPDATA': tmp}):
+                with mock.patch('playwright.sync_api.sync_playwright', return_value=mock.Mock(start=lambda: fake_pw)):
+                    with self.assertRaises(qm_session.QmError):
+                        driver.start('https://x.example/', lambda *a: None)
+        self.assertEqual(fake_pw.chromium.launch_persistent_context.call_args.kwargs.get('channel'), 'chrome')
+        self.assertIsNone(driver.browser)                  # persistent context has no separate Browser object
+        self.assertFalse(driver.alive())                   # page.is_closed() on a Mock is truthy-mock -> alive() must not crash
+
     def test_playwright_driver_wraps_a_failed_navigation_as_a_clear_qmerror(self):
         """start() itself turns a Page.goto network failure into the plain-words QmError (not a raw Playwright trace)."""
         driver = qm_session.PlaywrightDriver(headless=True)

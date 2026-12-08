@@ -79,9 +79,9 @@ def qm_start(request):
     except (TypeError, ValueError):
         slow = 1000
     session = QmSession.objects.create(project=project, connection=conn, app_url=url[:500], created_by=request.user,
-                                       name=str(data.get('name', ''))[:200], slow_ms=slow)
+                                       name=str(data.get('name', ''))[:200], slow_ms=slow, use_profile=bool(data.get('use_profile')))
     try:
-        qm_session.start_session(session, headless=bool(data.get('headless')))
+        qm_session.start_session(session, headless=bool(data.get('headless')), use_profile=session.use_profile)
     except qm_session.QmError as exc:
         session.status, session.error = 'error', str(exc)[:500]
         session.ended_at = timezone.now()

@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+{% block title %}Finder{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<style>
+  .fd-table{width:100%;font-size:.84rem;border-collapse:collapse}
+  .fd-table th{text-align:left;font-size:.72rem;text-transform:uppercase;color:#64748b;padding:4px 8px;border-bottom:1px solid #e2e8f0}
+  .fd-table td{padding:5px 8px;border-bottom:1px solid #f1f5f9;vertical-align:top}
+  .fd-chip{font-size:.7rem;background:#eef2ff;color:#3730a3;border-radius:10px;padding:1px 8px;display:inline-block;margin:1px}
+  .fd-row-toggle{cursor:pointer;color:#2563eb;font-size:.78rem}
+  .fd-rowbox{background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:6px 10px;margin:4px 0;font-size:.78rem}
+  .fd-rowbox b{color:#166534}
+  .fd-empty{color:#94a3b8;font-size:.85rem;padding:10px 0}
+</style>
+<div class="pf">
+  <div class="pf-head mb-3 d-flex flex-wrap align-items-center gap-3">
+    <div class="me-auto">
+      <div class="pf-eyebrow">Quality Engineering</div>
+      <h4 class="fw-bold mb-0"><i class="bi bi-search text-success"></i> Finder</h4>
+      <small class="text-muted">Find which table a column name belongs to, or which table/row a value is sitting in.</small>
+    </div>
+    {% if project %}
+    <form method="get" class="d-flex align-items-center gap-2">
+      <label class="small fw-semibold mb-0">Project</label>
+      <select name="project" class="form-select form-select-sm" onchange="this.form.submit()">
+        {% for p in projects %}<option value="{{ p.pk }}" {% if p.pk == project.pk %}selected{% endif %}>{{ p.name }}</option>{% endfor %}
+      </select>
+    </form>
+    {% endif %}
+  </div>
+  {% if not project %}
+    <div class="panel text-center text-muted py-5">Create a project first.</div>
+  {% else %}
+  {% include "dbtesting/_nav.html" with tab="finder" %}
+  <div id="root"></div>
+  {% endif %}
+</div>
+
+{% if project %}
+<script>
+window.FD = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url "db_finder_data" %}?project={{ project.pk }}',
+            columns: '{% url "db_finder_columns" %}', value: '{% url "db_finder_value" %}'};
+</script>
+{% verbatim %}
+<script>
+(function () {
+  const PROJECT = FD.project;
+  let S = {connections: []};
+  const $ = s => document.querySelector(s);
+  function h(tag, attrs, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+      else if (v === true) e.setAttribute(k, ''); else if (v !== false && v != null) e.setAttribute(k, v);
+    }
+    kids.flat().forEach(c => { if (c != null) e.append(c.nodeType ? c : document.createTextNode(c)); });
+    return e;
+  }
+  async function api(url, body) {
+    const r = await fetch(url, body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': FD.csrf}, body: JSON.stringify(body)});
+    return r.json();
+  }
+  function toast(msg, bad) { const t = h('div', {style: 'position:fixed;right:20px;bottom:20px;z-index:90;color:#fff;padding:7px 12px;border-radius:6px;font-size:.82rem;background:' + (bad ? '#991b1b' : '#166534')}, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); }
+
+  let dbSelect;
+
+  function render() {
+    const root = $('#root'); root.innerHTML = '';
+    dbSelect = h('select', {class: 'form-select form-select-sm'},
+      h('option', {value: 'all'}, 'All databases (' + S.connections.length + ')'),
+      S.connections.map(c => h('option', {value: c.id}, c.name + ' (' + c.type + ')' + (c.supported ? '' : ' - not supported'))));
+    root.append(
+      h('div', {class: 'panel mb-3'},
+        h('div', {class: 'row g-2 align-items-end'},
+          h('div', {class: 'col-md-6'}, h('label', {class: 'form-label small fw-semibold'}, 'Database to search'), dbSelect),
+          h('div', {class: 'col-md-6 small text-muted'}, 'Pick one connected database, or search every connected database at once.'))),
+      columnPanel(),
+      valuePanel(),
+    );
+  }
+
+  function columnPanel() {
+    const inp = h('input', {class: 'form-control form-control-sm', placeholder: 'e.g. user_id'});
+    const out = h('div', {class: 'fd-empty'}, 'Column results appear here.');
+    const go = async () => {
+      const name = inp.value.trim();
+      if (!name) { toast('Type a column name.', true); return; }
+      out.innerHTML = '<div class="text-muted small">Searching...</div>';
+      const r = await api(FD.columns, {project: PROJECT, connection: dbSelect.value, column: name});
+      if (!r.ok) { out.innerHTML = ''; toast(r.error || 'Could not search.', true); return; }
+      renderColumnResults(out, r.results, name);
+    };
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+    return h('div', {class: 'panel mb-3'},
+      h('h6', {}, 'Find by column name'),
+      h('div', {class: 'small text-muted mb-2'}, 'Type a column name - every table (in the picked database, or every connected database) that has a column with this exact name is listed.'),
+      h('div', {class: 'd-flex gap-2'}, inp, h('button', {class: 'btn btn-pf btn-sm', onclick: go}, h('i', {class: 'bi bi-search'}), ' Find')),
+      h('div', {class: 'mt-3'}, out));
+  }
+
+  function renderColumnResults(out, results, name) {
+    out.innerHTML = '';
+    if (!results.length) { out.append(h('div', {class: 'fd-empty'}, 'No table has a column called "' + name + '".')); return; }
+    out.append(h('table', {class: 'fd-table'},
+      h('thead', {}, h('tr', {}, h('th', {}, 'Database'), h('th', {}, 'Schema'), h('th', {}, 'Table'), h('th', {}, 'Column'), h('th', {}, 'Type'))),
+      h('tbody', {}, results.map(r => h('tr', {}, h('td', {}, r.connection), h('td', {}, r.schema), h('td', {}, h('b', {}, r.table)), h('td', {}, r.column), h('td', {}, h('span', {class: 'fd-chip'}, r.type || '')))))));
+  }
+
+  function valuePanel() {
+    const inp = h('input', {class: 'form-control form-control-sm', placeholder: 'e.g. baignova'});
+    const fullRow = h('input', {type: 'checkbox', class: 'form-check-input'});
+    const out = h('div', {class: 'fd-empty'}, 'Value results appear here.');
+    const go = async () => {
+      const value = inp.value.trim();
+      if (!value) { toast('Type a value.', true); return; }
+      out.innerHTML = '<div class="text-muted small">Searching every table, this can take a moment...</div>';
+      const r = await api(FD.value, {project: PROJECT, connection: dbSelect.value, value, full_row: fullRow.checked});
+      if (!r.ok) { out.innerHTML = ''; toast(r.error || 'Could not search.', true); return; }
+      renderValueResults(out, r.results, value, fullRow.checked);
+    };
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+    return h('div', {class: 'panel mb-3'},
+      h('h6', {}, 'Find by value'),
+      h('div', {class: 'small text-muted mb-2'}, 'Type a value - every table/row holding a cell equal to it is listed (case-insensitive for text). Tick the box to bring back the whole row wherever it matches, not just the table and column.'),
+      h('div', {class: 'd-flex gap-2 align-items-center flex-wrap'},
+        inp, h('button', {class: 'btn btn-pf btn-sm', onclick: go}, h('i', {class: 'bi bi-search'}), ' Find'),
+        h('label', {class: 'form-check small mb-0 ms-2'}, fullRow, ' Bring the whole row')),
+      h('div', {class: 'mt-3'}, out));
+  }
+
+  function renderValueResults(out, results, value, fullRow) {
+    out.innerHTML = '';
+    const errors = results.filter(r => r.error);
+    const hits = results.filter(r => !r.error);
+    errors.forEach(e => out.append(h('div', {class: 'small text-danger'}, e.connection + ': ' + e.error)));
+    if (!hits.length && !errors.length) { out.append(h('div', {class: 'fd-empty'}, 'No table holds a cell equal to "' + value + '".')); return; }
+    if (!hits.length) return;
+    hits.forEach(r => {
+      const head = h('div', {class: 'd-flex align-items-center gap-2 flex-wrap mb-1'},
+        h('b', {}, r.table), h('span', {class: 'small text-muted'}, r.connection + (r.schema ? ' · ' + r.schema : '')),
+        r.columns.map(c => h('span', {class: 'fd-chip'}, c)));
+      const box = h('div', {class: 'mb-3 pb-2 border-bottom'}, head);
+      if (fullRow && r.rows && r.rows.length) {
+        r.rows.forEach(row => box.append(h('div', {class: 'fd-rowbox'},
+          Object.entries(row.row).map(([k, v]) => h('div', {}, h('b', {}, row.matched_columns.includes(k) ? k + ' ✓' : k), ': ' + (v === null ? 'NULL' : String(v)))))));
+      }
+      out.append(box);
+    });
+  }
+
+  async function load() {
+    const r = await api(FD.data);
+    if (r.ok) { S.connections = r.connections; render(); }
+  }
+  load();
+})();
+</script>
+{% endverbatim %}
+{% endif %}
+{% endblock %}

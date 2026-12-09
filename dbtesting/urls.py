@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views, views_audit, views_qm, views_quality, views_studio
+from . import views, views_audit, views_finder, views_qm, views_quality, views_studio
 
 urlpatterns = [
     path('', views_studio.studio_home, name='db_studio'),
@@ -18,6 +18,7 @@ urlpatterns = [
     path('manager/', views_qm.qm_home, name='db_manager'),
     path('manager/data/', views_qm.qm_data, name='db_manager_data'),
     path('manager/start/', views_qm.qm_start, name='db_manager_start'),
+    path('manager/enable-sharing/', views_qm.qm_enable_sharing, name='db_manager_enable_sharing'),
     path('manager/<int:session_id>/timeline/', views_qm.qm_timeline, name='db_manager_timeline'),
     path('manager/<int:session_id>/stop/', views_qm.qm_stop, name='db_manager_stop'),
     path('manager/<int:session_id>/delete/', views_qm.qm_delete, name='db_manager_delete'),
@@ -26,6 +27,10 @@ urlpatterns = [
     path('quality/save/', views_quality.quality_save, name='db_quality_save'),
     path('quality/<int:rule_id>/run/', views_quality.quality_run, name='db_quality_run'),
     path('quality/<int:rule_id>/delete/', views_quality.quality_delete, name='db_quality_delete'),
+    path('finder/', views_finder.finder_home, name='db_finder'),
+    path('finder/data/', views_finder.finder_data, name='db_finder_data'),
+    path('finder/columns/', views_finder.finder_columns, name='db_finder_columns'),
+    path('finder/value/', views_finder.finder_value, name='db_finder_value'),
     path('audit/', views_audit.audit_home, name='db_audit'),
     path('config/', views.db_config, name='db_config'),
     path('config/test/', views.db_test, name='db_test'),

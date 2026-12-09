@@ -58,6 +58,88 @@ def is_query(sql):
     return bool(QUERY_START.match(sql or ''))
 
 
+MULTI_STATEMENT_HINT = re.compile(
+    r'\b(select|insert|update|delete|merge|with)\b.{0,4000}\b(select|insert|update|delete|merge|with)\b', re.I | re.S)
+
+
+def looks_like_several_statements(sql):
+    """A weak hint for the error message only: two statement-starting keywords with no ; between them often means
+    the tester typed two queries one after another. Never used to decide how the SQL is actually run."""
+    return bool(MULTI_STATEMENT_HINT.search(sql or ''))
+
+
+_STANDALONE_SLASH = re.compile(r'\n\s*/\s*$')
+
+
+def split_statements(sql):
+    """One database call allows exactly one statement (true for Oracle, MySQL, PostgreSQL...), so a box with several
+    separated by ';' is split and run one by one. A string literal and a '--' or '/* */' comment are never split on.
+    A PL/SQL block (BEGIN..., DECLARE..., CREATE [OR REPLACE] PROCEDURE/FUNCTION/PACKAGE/TRIGGER...) is always kept
+    as a single statement - its own internal ';' are part of it - and a trailing lone '/' (SQL*Plus's end-of-block
+    marker) is dropped rather than sent to the database."""
+    text = sql or ''
+    if not text.strip():
+        return []
+    if PLSQL_START.match(text):
+        return [_STANDALONE_SLASH.sub('', text).strip()]
+    out, buf = [], []
+    i, n = 0, len(text)
+    in_str = in_line_comment = in_block_comment = False
+    quote = ''
+
+    def flush():
+        stmt = ''.join(buf).strip()
+        if stmt:
+            out.append(stmt)
+        buf.clear()
+
+    while i < n:
+        c = text[i]
+        nxt = text[i + 1] if i + 1 < n else ''
+        if in_line_comment:
+            buf.append(c)
+            in_line_comment = c != '\n'
+            i += 1
+            continue
+        if in_block_comment:
+            buf.append(c)
+            if c == '*' and nxt == '/':
+                buf.append(nxt)
+                i += 2
+                in_block_comment = False
+                continue
+            i += 1
+            continue
+        if in_str:
+            buf.append(c)
+            in_str = c != quote
+            i += 1
+            continue
+        if c == '-' and nxt == '-':
+            in_line_comment = True
+            buf.append(c)
+            i += 1
+            continue
+        if c == '/' and nxt == '*':
+            in_block_comment = True
+            buf.append(c)
+            i += 1
+            continue
+        if c in ("'", '"'):
+            in_str, quote = True, c
+            buf.append(c)
+            i += 1
+            continue
+        if c == ';':
+            flush()
+            i += 1
+            continue
+        buf.append(c)
+        i += 1
+    flush()
+    return out
+
+
 def open_conn(c, readonly=False):
     """An open connection of DbConnection `c`. readonly=True also switches the session to read-only where the
     database allows it."""
@@ -192,4 +274,5 @@ def _short(exc):
     return f'{type(exc).__name__}: {str(exc)[:300]}'
 
 
-__all__ = ['run_sql', 'run_select', 'QueryError', 'NotReadOnly', 'NeedsConfirmation', 'jsonable', 'is_query']
+__all__ = ['run_sql', 'run_select', 'QueryError', 'NotReadOnly', 'NeedsConfirmation', 'jsonable', 'is_query',
+          'split_statements', 'looks_like_several_statements']

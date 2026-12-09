@@ -7,7 +7,8 @@ from apitesting.models import ProjectVariables
 
 from . import brain, schema
 from . import explain as explain_plan
-from .executor import NeedsConfirmation, PasswordRequired, QueryError, is_query, run_sql
+from .executor import (NeedsConfirmation, PasswordRequired, QueryError, is_query, looks_like_several_statements,
+                       run_sql, split_statements)
 from .guard import NotReadOnly
 
 OPS = [
@@ -184,7 +185,9 @@ def save_to_project(project, values):
 def run_step(project, connection_id, sql, variables=None, checks=None, test_values=None, commit=False, user=None,
              confirm=False):
     """Run one database step. commit=False is a trial (nothing is written to the Variables screen).
-    Returns a dict with ok, error, result, captured, saved, checks, passed."""
+    Returns a dict with ok, error, result, captured, saved, checks, passed. When the box held more than one
+    statement (separated by ';'), each runs in turn and 'statements' lists them; it stops at the first one that
+    fails. Variables, checks and Keep only ever look at the last statement that ran - they need one clear answer."""
     out = {'ok': False, 'error': '', 'result': None, 'captured': {}, 'saved': [], 'checks': [], 'database': ''}
     values = dict(project_values(project))
     values.update({k: v for k, v in (test_values or {}).items() if v not in (None, '')})
@@ -194,20 +197,51 @@ def run_step(project, connection_id, sql, variables=None, checks=None, test_valu
                        '. Add it on the Variables screen, or type a test value.'
         out['missing'] = missing
         return out
-    try:
-        conn = pick_connection(project, connection_id, filled)
-        out['database'], out['connection_id'] = conn.name, conn.pk
-        result = run_sql(conn, filled, user=user, source='studio', confirm=confirm)
-    except NeedsConfirmation as exc:
-        out['error'] = str(exc)
-        out['needs_confirm'] = True
+    statements = split_statements(filled)
+    if not statements:
+        out['error'] = 'Write a query first.'
         return out
+    conn = None
+    try:
+        conn = pick_connection(project, connection_id, filled)       # sees every table named across all statements
+        out['database'], out['connection_id'] = conn.name, conn.pk
     except (QueryError, NotReadOnly) as exc:
         out['error'] = str(exc)
-        out['need_password'] = isinstance(exc, PasswordRequired)
         return out
+    if len(statements) > 1:
+        out['statements'], result = [], None
+        for i, stmt in enumerate(statements):
+            row = {'sql': stmt, 'ok': False, 'result': None, 'error': ''}
+            try:
+                result = run_sql(conn, stmt, user=user, source='studio', confirm=confirm)
+                row['result'], row['ok'] = result, True
+            except NeedsConfirmation as exc:
+                out['error'] = f'Statement {i + 1} of {len(statements)}: {exc}'
+                out['needs_confirm'] = True
+                return out
+            except (QueryError, NotReadOnly) as exc:
+                row['error'] = str(exc)
+                out['statements'].append(row)
+                out['error'] = f'Statement {i + 1} of {len(statements)} failed: {exc}'
+                out['need_password'] = isinstance(exc, PasswordRequired)
+                return out
+            out['statements'].append(row)
+    else:
+        try:
+            result = run_sql(conn, statements[0], user=user, source='studio', confirm=confirm)
+        except NeedsConfirmation as exc:
+            out['error'] = str(exc)
+            out['needs_confirm'] = True
+            return out
+        except (QueryError, NotReadOnly) as exc:
+            out['error'] = str(exc)
+            out['need_password'] = isinstance(exc, PasswordRequired)
+            if isinstance(exc, QueryError) and not isinstance(exc, PasswordRequired) and looks_like_several_statements(filled):
+                out['error'] += (' This looks like more than one query. Put a ; at the end of each one to run them '
+                                "in turn, or select just one and press Ctrl+Enter.")
+            return out
     out['result'] = result
-    brain.learn(project, conn, filled, result)
+    brain.learn(project, conn, statements[-1], result)
     captured, problems = capture(result, variables)
     out['captured'] = captured
     values.update(captured)                 # checks and later steps see the fresh values
@@ -244,13 +278,17 @@ def export_rows(project, connection_id, sql, test_values=None, user=None, limit=
 
 
 def explain_step(project, connection_id, sql, test_values=None, user=None):
-    """{ok, error, database, plan} - how the database would run the SELECT (it is not run)."""
+    """{ok, error, database, plan} - how the database would run the SELECT (it is not run). Only the first statement
+    of the box is explained; a plan is for one statement."""
     out = {'ok': False, 'error': '', 'database': '', 'plan': None}
     conn = None
     try:
         conn, filled = _resolve(project, connection_id, sql, test_values)
         out['database'], out['connection_id'] = conn.name, conn.pk
-        out['plan'] = explain_plan.explain(conn, filled, user=user)
+        statements = split_statements(filled)
+        if len(statements) > 1:
+            out['note'] = f'The box holds {len(statements)} statements; only the first is explained.'
+        out['plan'] = explain_plan.explain(conn, statements[0] if statements else filled, user=user)
         out['ok'] = True
     except (QueryError, NotReadOnly) as exc:
         out['error'] = str(exc)

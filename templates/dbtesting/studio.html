@@ -498,14 +498,28 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
     const selNote = r.ranSelection ? h('div', {class: 'small text-success mb-1'}, h('i', {class: 'bi bi-cursor-text'}), ' Ran only the text you had selected.') : '';
     const ciNote = r.ranIgnoreCase ? h('div', {class: 'small text-success mb-1'}, h('i', {class: 'bi bi-fonts'}), ' Ignore case was on: every LIKE matched regardless of upper/lower case.') : '';
     if (ciNote) out.append(ciNote);
-    if (!r.result) { out.append(selNote, h('div', {class: 'alert alert-danger small mb-0'}, h('i', {class: 'bi bi-x-circle-fill'}), ' ', r.error || 'The query failed.')); return; }
-    const res = r.result;
+    out.append(selNote);
+    if (r.statements && r.statements.length > 1) {
+      out.append(h('div', {class: 'small text-muted mb-2'}, r.statements.length + ' statements ran one after another (separated by ;):'));
+      r.statements.forEach((st, i) => {
+        const box = h('div', {class: 'border rounded-3 p-2 mb-2' + (st.ok ? '' : ' border-danger')});
+        box.append(h('div', {class: 'small fw-semibold mb-1 font-monospace text-truncate'}, 'Statement ' + (i + 1) + ' of ' + r.statements.length + ':  ' + st.sql));
+        if (st.ok) renderOneResult(box, st.result, r.database, i === r.statements.length - 1 ? {r, commit} : null);
+        else box.append(h('div', {class: 'alert alert-danger small mb-0'}, h('i', {class: 'bi bi-x-circle-fill'}), ' ', st.error));
+        out.append(box);
+      });
+      if (r.error && !r.statements[r.statements.length - 1].ok) out.append(h('div', {class: 'small text-danger'}, r.error));
+      return;
+    }
+    if (!r.result) { out.append(h('div', {class: 'alert alert-danger small mb-0'}, h('i', {class: 'bi bi-x-circle-fill'}), ' ', r.error || 'The query failed.')); return; }
+    renderOneResult(out, r.result, r.database, {r, commit});
+  }
+  function renderOneResult(out, res, database, footer) {
     if (!res.columns.length) {
-      out.append(selNote, h('div', {class: 'alert alert-success small mb-0'}, h('i', {class: 'bi bi-check-circle-fill'}), ' Statement executed on ', h('b', {}, r.database),
+      out.append(h('div', {class: 'alert alert-success small mb-0'}, h('i', {class: 'bi bi-check-circle-fill'}), ' Statement executed on ', h('b', {}, database),
         ' in ' + res.ms + ' ms' + (res.rowcount ? ' · ' + res.rowcount + ' row(s) affected' : '') + (res.changed ? ' · committed' : '') + '.'));
       return;
     }
-    out.append(selNote);
     if (!res.rows.length) {
       const m = (res.sql || '').match(/'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'/i);
       if (m) {
@@ -517,10 +531,11 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
         out.append(h('div', {class: 'alert alert-light border small'}, h('i', {class: 'bi bi-info-circle'}), ' The query ran without error and matched 0 rows - nothing qualified your WHERE condition.'));
       }
     }
+    const r = footer ? footer.r : null, commit = footer ? footer.commit : false;
     out.append(h('div', {class: 'small text-muted mb-1'}, res.rows.length + ' row(s)' + (res.truncated ? ' (first ' + res.rows.length + ' shown)' : '') + ' in ' + res.ms + ' ms on ',
-      h('b', {}, r.database), r.checks.length ? '  ·  ' + r.passed + '/' + r.checks.length + ' checks passed' : '',
-      commit && r.saved.length ? '  ·  saved to Variables: ' + r.saved.join(', ') : ''));
-    r.problems && r.problems.forEach(p => out.append(h('div', {class: 'small text-danger'}, p)));
+      h('b', {}, database), (r && r.checks.length) ? '  ·  ' + r.passed + '/' + r.checks.length + ' checks passed' : '',
+      (r && commit && r.saved.length) ? '  ·  saved to Variables: ' + r.saved.join(', ') : ''));
+    r && r.problems && r.problems.forEach(p => out.append(h('div', {class: 'small text-danger'}, p)));
     out.append(h('div', {class: 'd-flex align-items-center gap-2 mb-2'}, h('span', {class: 'small text-muted'}, 'Download the whole answer:'),
       h('button', {class: 'btn btn-sm btn-light border', title: 'Opens in Excel', onclick: () => exportFile('csv')}, h('i', {class: 'bi bi-filetype-csv'}), ' CSV'),
       h('button', {class: 'btn btn-sm btn-light border', onclick: () => exportFile('json')}, h('i', {class: 'bi bi-filetype-json'}), ' JSON')));
@@ -551,6 +566,7 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
     }
     out.innerHTML = '';
     if (!r.ok) { out.append(h('div', {class: 'alert alert-danger small mb-0'}, h('i', {class: 'bi bi-x-circle-fill'}), ' ', r.error || 'Could not get the plan.')); return; }
+    if (r.note) out.append(h('div', {class: 'small text-muted mb-1'}, h('i', {class: 'bi bi-info-circle'}), ' ', r.note));
     out.append(h('div', {class: 'small text-muted mb-1'}, 'Plan on ', h('b', {}, r.database), ' in ' + r.plan.ms + ' ms. The query was not run.'));
     if (r.plan.columns.length <= 1) out.append(h('div', {class: 'plan'}, r.plan.text || '(empty plan)'));
     else out.append(h('div', {class: 'grid-wrap'}, h('table', {class: 'table table-sm mb-0'}, h('thead', {}, h('tr', {}, r.plan.columns.map(c => h('th', {}, c)))),

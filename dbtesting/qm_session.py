@@ -18,6 +18,13 @@ log = logging.getLogger(__name__)
 RUNNERS = {}                   # session id -> SessionRunner
 PUMP_MS = 250
 
+# Playwright's sync API marks this thread as having a "running" asyncio loop in between its own calls (its own
+# bookkeeping for nested calls - see wait_for_future() in playwright/_impl/_greenlets.py), which is not a real
+# async context. Without this, Django's ORM would refuse every database save from a session's background thread
+# with SynchronousOnlyOperation. This is Django's own documented escape hatch for exactly this false positive -
+# nothing in this app runs ORM calls from a genuine async view, so disabling the check costs nothing here.
+os.environ.setdefault('DJANGO_ALLOW_ASYNC_UNSAFE', 'true')
+
 
 class QmError(Exception):
     """A problem the tester can act on."""
@@ -109,12 +116,56 @@ def _profile_locked(user_data_dir):
     return os.path.exists(lock)
 
 
+CDP_PORT = 9222
+
+
+def cdp_ready():
+    """True when the user's own Chrome is already running with remote debugging turned on (started with
+    --remote-debugging-port). A session can then share that very window - no closing Chrome, no profile lock."""
+    try:
+        import urllib.request
+        with urllib.request.urlopen(f'http://127.0.0.1:{CDP_PORT}/json/version', timeout=1):
+            return True
+    except Exception:
+        return False
+
+
+def _find_chrome_exe():
+    for env, sub in (('PROGRAMFILES', r'Google\Chrome\Application\chrome.exe'),
+                     ('PROGRAMFILES(X86)', r'Google\Chrome\Application\chrome.exe'),
+                     ('LOCALAPPDATA', r'Google\Chrome\Application\chrome.exe')):
+        base = os.environ.get(env)
+        path = os.path.join(base, sub) if base else None
+        if path and os.path.isfile(path):
+            return path
+    return None
+
+
+def launch_chrome_with_debugging():
+    """Starts the user's own Chrome once with remote debugging turned on, so every Query Manager session after this
+    can share that running Chrome (cdp_ready() becomes True) instead of needing it closed each time. Chrome must be
+    fully closed for this one-time step - two Chrome windows cannot share one profile."""
+    profile = default_chrome_profile()
+    if not profile:
+        raise QmError('Could not find your Chrome profile on this computer (only Windows is supported for this option).')
+    if _profile_locked(profile):
+        raise QmError('Chrome is still open. Close every Chrome window once, then try this again - after this one time '
+                      'you will not need to close Chrome for the Query Manager again.')
+    chrome_exe = _find_chrome_exe()
+    if not chrome_exe:
+        raise QmError('Could not find chrome.exe on this computer.')
+    import subprocess
+    subprocess.Popen([chrome_exe, f'--remote-debugging-port={CDP_PORT}', f'--user-data-dir={profile}'],
+                     creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP, close_fds=True)
+
+
 class PlaywrightDriver:
     """Drives Chrome/Edge installed on this machine; no browser download is needed."""
 
     def __init__(self, headless=False, use_profile=False):
         self.headless = headless
         self.use_profile = use_profile
+        self.attached = False          # True when sharing an already-running Chrome via CDP (close() must not kill it)
         self.pw = self.browser = self.context = self.page = None
         self.started = {}
 
@@ -125,15 +176,26 @@ class PlaywrightDriver:
             raise QmError('Playwright is not installed on the server. Run: pip install playwright '
                           '(it uses the Chrome or Edge already on this computer).')
         profile = None
+        attach_cdp = False
         if self.use_profile:
-            profile = default_chrome_profile()
-            if not profile:
-                raise QmError('Could not find your Chrome profile on this computer (only Windows is supported for this option).')
-            if _profile_locked(profile):
-                raise QmError('Your own Chrome is open with this profile. Close every Chrome window first, then start the '
-                              'session again - a profile cannot be used by two Chrome windows at the same time.')
+            attach_cdp = cdp_ready()
+            if not attach_cdp:
+                profile = default_chrome_profile()
+                if not profile:
+                    raise QmError('Could not find your Chrome profile on this computer (only Windows is supported for this option).')
+                if _profile_locked(profile):
+                    raise QmError('Your own Chrome is open without sharing turned on, so a new window cannot reuse it. '
+                                  'Either close every Chrome window and start the session again, or click "Enable Chrome '
+                                  'sharing" once (below) so Chrome never needs closing again.')
         self.pw = sync_playwright().start()
-        if self.use_profile:
+        if attach_cdp:
+            try:
+                self.browser = self.pw.chromium.connect_over_cdp(f'http://127.0.0.1:{CDP_PORT}')
+            except Exception as exc:
+                raise QmError('Could not attach to your already-running Chrome: ' + str(exc)[:300]) from exc
+            self.context = self.browser.contexts[0] if self.browser.contexts else self.browser.new_context(no_viewport=True)
+            self.attached = True
+        elif self.use_profile:
             try:
                 self.context = self.pw.chromium.launch_persistent_context(
                     profile, channel='chrome', headless=self.headless, no_viewport=not self.headless)
@@ -188,6 +250,15 @@ class PlaywrightDriver:
             return False
 
     def close(self):
+        if self.attached:
+            # Sharing the user's already-running Chrome: close only the tab we opened, never the browser itself.
+            for thing, method in ((self.page, 'close'), (self.pw, 'stop')):
+                try:
+                    if thing is not None:
+                        getattr(thing, method)()
+                except Exception:
+                    pass
+            return
         # browser is None for a persistent context (launch_persistent_context); closing the context is enough.
         for thing, method in ((self.browser, 'close'), (self.context if self.use_profile else None, 'close'), (self.pw, 'stop')):
             try:

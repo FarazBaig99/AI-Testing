@@ -50,11 +50,23 @@ def qm_data(request):
         return JsonResponse({'ok': False, 'error': 'No project.'}, status=404)
     qm_session.mark_orphans()
     return JsonResponse({
-        'ok': True, 'playwright': qm_session.playwright_available(),
+        'ok': True, 'playwright': qm_session.playwright_available(), 'cdp_ready': qm_session.cdp_ready(),
         'connections': [{'id': c.pk, 'name': c.name, 'type': c.type_label, 'supported': c.db_type in qm_adapters.POLLERS,
                          'hint': qm_adapters.hint_for(c.db_type)} for c in project.db_connections.all()],
         'sessions': [session_json(s) for s in project.qm_sessions.select_related('connection')[:30]],
     })
+
+
+@login_required
+@require_POST
+def qm_enable_sharing(request):
+    """One-time step: relaunches the user's own Chrome with remote debugging turned on, so every session after this
+    can share that running Chrome instead of needing it closed each time."""
+    try:
+        qm_session.launch_chrome_with_debugging()
+    except qm_session.QmError as exc:
+        return JsonResponse({'ok': False, 'error': str(exc)}, status=400)
+    return JsonResponse({'ok': True})
 
 
 @login_required

@@ -11,8 +11,8 @@ from django.urls import reverse
 from apitesting.models import ProjectVariables
 from projects.models import Project
 
-from . import explorer, schema, studio
-from .executor import QueryError, jsonable, run_select
+from . import explorer, finder, schema, studio
+from .executor import QueryError, jsonable, looks_like_several_statements, run_select, split_statements
 from .guard import NotReadOnly, check_readonly
 from .models import DbConnection, DbStep
 
@@ -217,6 +217,227 @@ class StudioFlowTests(TestCase):
         self.conn.save()
         res = studio.run_step(self.project, self.conn.pk, 'select * from nothere')
         self.assertNotIn('S3cretPw', json.dumps(res))
+
+    def test_two_statements_separated_by_semicolon_both_run_in_turn(self):
+        res = studio.run_step(self.project, self.conn.pk,
+                              "select id from orders where id = 'a1'; select id from orders where id = 'a2';")
+        self.assertTrue(res['ok'], res)
+        self.assertEqual(len(res['statements']), 2)
+        self.assertEqual([s['ok'] for s in res['statements']], [True, True])
+        self.assertEqual(res['statements'][0]['result']['rows'], [['a1']])
+        self.assertEqual(res['statements'][1]['result']['rows'], [['a2']])
+        self.assertEqual(res['result']['rows'], [['a2']])                 # the last statement is "the" result
+
+    def test_checks_and_variables_look_at_the_last_statement_only(self):
+        spec = [{'name': 'lastId', 'column': 'id', 'row': 1, 'keep': True}]
+        checks = [{'column': 'id', 'row': 1, 'op': 'eq', 'expected': 'a2'}]
+        res = studio.run_step(self.project, self.conn.pk,
+                              "select id from orders where id = 'a1'; select id from orders where id = 'a2';",
+                              spec, checks, commit=True)
+        self.assertTrue(res['ok'], res)
+        self.assertEqual(res['captured'], {'lastId': 'a2'})
+        self.assertEqual(studio.project_values(self.project)['lastId'], 'a2')
+
+    def test_a_failing_statement_stops_the_ones_after_it(self):
+        res = studio.run_step(self.project, self.conn.pk,
+                              "select id from orders where id = 'a1'; select * from nothere; select 1;")
+        self.assertFalse(res['ok'])
+        self.assertEqual(len(res['statements']), 2)                       # the third one never ran
+        self.assertTrue(res['statements'][0]['ok'])
+        self.assertFalse(res['statements'][1]['ok'])
+        self.assertIn('Statement 2 of 3', res['error'])
+
+    def test_two_statements_with_no_semicolon_gives_a_helpful_hint(self):
+        res = studio.run_step(self.project, self.conn.pk,
+                              "select id from orders\nselect status from orders")
+        self.assertFalse(res['ok'])
+        self.assertNotIn('statements', res)                                # split_statements saw only one chunk
+        self.assertIn('more than one query', res['error'])
+        self.assertIn(';', res['error'])
+
+    def test_multi_statement_write_then_read_commits_each_in_turn(self):
+        res = studio.run_step(self.project, self.conn.pk,
+                              "insert into orders values ('a9', 'NEW', 1); select count(*) from orders;")
+        self.assertTrue(res['ok'], res)
+        self.assertEqual(res['result']['rows'], [[3]])
+        self.assertEqual(self.count_orders(), 3)
+
+
+class FinderTests(TestCase):
+    """Runs real queries against a temporary SQLite file, like StudioFlowTests."""
+
+    def setUp(self):
+        self.project = Project.objects.create(name='P')
+        fd, self.path = tempfile.mkstemp(suffix='.db')
+        os.close(fd)
+        db = sqlite3.connect(self.path)
+        db.executescript(
+            "CREATE TABLE users (user_id INTEGER, username TEXT, email TEXT);"
+            "CREATE TABLE orders (order_id INTEGER, user_id INTEGER, note TEXT);"
+            "CREATE TABLE logs (id INTEGER, message TEXT);"
+            "INSERT INTO users VALUES (1, 'baignova', 'b@x.com'), (2, 'other', 'o@x.com');"
+            "INSERT INTO orders VALUES (10, 1, 'baignova'), (11, 2, 'x');"
+            "INSERT INTO logs VALUES (1, 'nothing about it');")
+        db.commit()
+        db.close()
+        self.conn = DbConnection.objects.create(project=self.project, name='local', db_type='sqlite', database=self.path)
+
+    def tearDown(self):
+        try:
+            os.remove(self.path)
+        except OSError:
+            pass
+
+    def test_find_columns_lists_every_table_with_that_column(self):
+        hits = finder.find_columns([self.conn], 'user_id')
+        self.assertEqual(sorted(h['table'] for h in hits), ['orders', 'users'])
+        self.assertEqual(len(finder.find_columns([self.conn], 'USER_ID')), 2)          # case-insensitive
+        self.assertEqual(finder.find_columns([self.conn], 'nope'), [])
+        self.assertEqual(finder.find_columns([self.conn], '   '), [])
+
+    def test_find_columns_refreshes_an_unloaded_schema_itself(self):
+        self.assertIsNone(self.conn.schema_loaded_at)
+        self.assertTrue(finder.find_columns([self.conn], 'user_id'))
+        self.conn.refresh_from_db()
+        self.assertIsNotNone(self.conn.schema_loaded_at)
+
+    def test_find_value_matches_text_case_insensitively_and_skips_non_matching_tables(self):
+        results = finder.find_value([self.conn], 'BAIGNOVA')
+        tables = {r['table']: r['columns'] for r in results}
+        self.assertEqual(tables.get('users'), ['username'])
+        self.assertIn('note', tables.get('orders', []))
+        self.assertNotIn('logs', tables)
+
+    def test_find_value_without_full_row_brings_no_rows(self):
+        results = finder.find_value([self.conn], 'baignova')
+        self.assertTrue(results)
+        self.assertTrue(all(r['rows'] == [] for r in results))
+
+    def test_find_value_with_full_row_brings_the_matching_rows(self):
+        results = finder.find_value([self.conn], 'baignova', full_row=True)
+        users_hit = next(r for r in results if r['table'] == 'users')
+        self.assertEqual(len(users_hit['rows']), 1)
+        self.assertEqual(users_hit['rows'][0]['row']['username'], 'baignova')
+        self.assertEqual(users_hit['rows'][0]['matched_columns'], ['username'])
+
+    def test_find_value_numeric_compares_numeric_columns_too(self):
+        results = finder.find_value([self.conn], '1', full_row=True)
+        tables = {r['table'] for r in results}
+        self.assertIn('users', tables)     # user_id = 1
+        self.assertIn('orders', tables)    # user_id = 1 on order 10
+
+    def test_find_value_skips_binary_columns(self):
+        db = sqlite3.connect(self.path)
+        db.execute('CREATE TABLE blobs (id INTEGER, data BLOB)')
+        db.execute('INSERT INTO blobs VALUES (1, ?)', (b'baignova',))
+        db.commit()
+        db.close()
+        schema.refresh(self.conn)
+        results = finder.find_value([self.conn], 'baignova')
+        self.assertNotIn('blobs', {r['table'] for r in results})
+
+    def test_find_value_reports_a_connection_it_cannot_read_instead_of_failing_the_whole_search(self):
+        bad = DbConnection.objects.create(project=self.project, name='bad', db_type='sqlite',
+                                          database='/no/such/file/finder-test.db')
+        results = finder.find_value([bad], 'baignova')
+        self.assertEqual(len(results), 1)
+        self.assertIn('error', results[0])
+
+    def test_find_value_empty_input_returns_nothing(self):
+        self.assertEqual(finder.find_value([self.conn], ''), [])
+        self.assertEqual(finder.find_value([self.conn], None), [])
+
+
+class FinderViewTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user('tester', password='x')
+        self.client.force_login(self.user)
+        self.project = Project.objects.create(name='P')
+        fd, self.path = tempfile.mkstemp(suffix='.db')
+        os.close(fd)
+        db = sqlite3.connect(self.path)
+        db.executescript("CREATE TABLE users (user_id INTEGER, username TEXT);"
+                         "INSERT INTO users VALUES (1, 'baignova');")
+        db.commit()
+        db.close()
+        self.conn = DbConnection.objects.create(project=self.project, name='local', db_type='sqlite', database=self.path)
+
+    def tearDown(self):
+        try:
+            os.remove(self.path)
+        except OSError:
+            pass
+
+    def post(self, name, data):
+        return self.client.post(reverse(name), json.dumps(data), content_type='application/json')
+
+    def test_requires_login(self):
+        self.client.logout()
+        self.assertEqual(self.client.get(reverse('db_finder')).status_code, 302)
+        self.assertEqual(self.post('db_finder_columns', {}).status_code, 302)
+
+    def test_finder_page_and_data(self):
+        self.assertEqual(self.client.get(reverse('db_finder')).status_code, 200)
+        data = self.client.get(reverse('db_finder_data'), {'project': self.project.pk}).json()
+        self.assertTrue(data['ok'])
+        self.assertEqual([c['name'] for c in data['connections']], ['local'])
+        self.assertTrue(data['connections'][0]['supported'])
+
+    def test_finder_columns_endpoint(self):
+        r = self.post('db_finder_columns', {'project': self.project.pk, 'connection': 'all', 'column': 'user_id'}).json()
+        self.assertTrue(r['ok'])
+        self.assertEqual(r['results'][0]['table'], 'users')
+        r = self.post('db_finder_columns', {'project': self.project.pk, 'connection': 'all', 'column': ''}).json()
+        self.assertFalse(r['ok'])
+
+    def test_finder_value_endpoint_with_and_without_full_row(self):
+        r = self.post('db_finder_value', {'project': self.project.pk, 'connection': 'all', 'value': 'baignova'}).json()
+        self.assertTrue(r['ok'])
+        self.assertEqual(r['results'][0]['rows'], [])
+        r = self.post('db_finder_value', {'project': self.project.pk, 'connection': self.conn.pk, 'value': 'baignova',
+                                          'full_row': True}).json()
+        self.assertEqual(r['results'][0]['rows'][0]['row']['username'], 'baignova')
+
+
+class SplitStatementsTests(TestCase):
+    def test_simple_semicolon_split(self):
+        """The ';' itself is dropped - most drivers (including oracledb) refuse a trailing ; on execute()."""
+        self.assertEqual(split_statements("select 1; select 2;"), ['select 1', 'select 2'])
+        self.assertEqual(split_statements("select 1; select 2"), ['select 1', 'select 2'])
+
+    def test_no_semicolon_is_one_statement(self):
+        self.assertEqual(split_statements("select 1\nselect 2"), ["select 1\nselect 2"])
+
+    def test_blank_and_empty_input(self):
+        self.assertEqual(split_statements(''), [])
+        self.assertEqual(split_statements('   \n  '), [])
+        self.assertEqual(split_statements(';;;'), [])
+
+    def test_semicolon_inside_a_string_literal_is_not_a_split_point(self):
+        stmts = split_statements("select 'a;b' as x; select 2;")
+        self.assertEqual(len(stmts), 2)
+        self.assertIn("'a;b'", stmts[0])
+
+    def test_semicolon_inside_a_line_comment_is_not_a_split_point(self):
+        stmts = split_statements("select 1 -- comment; with a semicolon\n; select 2;")
+        self.assertEqual(len(stmts), 2)
+
+    def test_semicolon_inside_a_block_comment_is_not_a_split_point(self):
+        stmts = split_statements("select 1 /* a; b */; select 2;")
+        self.assertEqual(len(stmts), 2)
+
+    def test_plsql_block_is_kept_as_one_statement_with_its_internal_semicolons(self):
+        sql = "BEGIN\n  dbms_output.put_line('hi');\n  dbms_output.put_line('bye');\nEND;\n/"
+        stmts = split_statements(sql)
+        self.assertEqual(len(stmts), 1)
+        self.assertIn("put_line('hi')", stmts[0])
+        self.assertIn("put_line('bye')", stmts[0])
+        self.assertNotIn('/', stmts[0].splitlines()[-1].strip())
+
+    def test_looks_like_several_statements(self):
+        """A weak hint only (see its docstring) - it does not try to understand string literals."""
+        self.assertTrue(looks_like_several_statements("select 1 from a\nselect 2 from b"))
+        self.assertFalse(looks_like_several_statements("select 1 from a where b = 'x'"))
 
 
 class StudioViewTests(TestCase):
@@ -759,6 +980,26 @@ class RunnerTests(QualityBase):
         with self.assertRaises(qm_session.QmError):
             qm_session.pollers_for(only_sqlite)
 
+    def test_flush_and_set_work_even_when_playwright_marks_this_thread_as_having_a_running_loop(self):
+        """A real bug: Playwright's sync API leaves this thread marked as having a 'running' asyncio loop after
+        each of its own calls (its own bookkeeping, nothing to do with Django). Django's ORM would otherwise
+        mistake that marker for a real async context and refuse every query with SynchronousOnlyOperation - this
+        is why qm_session sets DJANGO_ALLOW_ASYNC_UNSAFE. django.utils.asyncio.get_running_loop is patched (not
+        the real asyncio module) so this only simulates Django's own check, without touching any real event loop
+        state that the test database connection could get confused by."""
+        s = self.make()
+        runner = qm_session.SessionRunner(s.pk, FakeDriver(), [])
+        runner.emit('info', {'text': 'hi'})
+        with mock.patch('django.utils.asyncio.get_running_loop', return_value=object()):
+            runner.flush()
+            runner._set(status='running')
+        s.refresh_from_db()
+        self.assertEqual(s.status, 'running')
+        self.assertEqual(s.events.count(), 1)
+
+    def test_django_allow_async_unsafe_is_turned_on_for_playwright_threads(self):
+        self.assertEqual(os.environ.get('DJANGO_ALLOW_ASYNC_UNSAFE'), 'true')
+
     def test_orphan_sessions_are_closed(self):
         s = self.make()
         s.status = 'running'
@@ -823,7 +1064,7 @@ class RunnerTests(QualityBase):
             with mock.patch.dict(os.environ, {'LOCALAPPDATA': tmp}):
                 with self.assertRaises(qm_session.QmError) as ctx:
                     driver.start('https://x.example/', lambda *a: None)
-        self.assertIn('Close every Chrome window', str(ctx.exception))
+        self.assertIn('close every Chrome window', str(ctx.exception))
 
     def test_profile_option_launches_a_persistent_context_on_the_found_profile(self):
         driver = qm_session.PlaywrightDriver(headless=True, use_profile=True)
@@ -841,6 +1082,70 @@ class RunnerTests(QualityBase):
         self.assertEqual(fake_pw.chromium.launch_persistent_context.call_args.kwargs.get('channel'), 'chrome')
         self.assertIsNone(driver.browser)                  # persistent context has no separate Browser object
         self.assertFalse(driver.alive())                   # page.is_closed() on a Mock is truthy-mock -> alive() must not crash
+
+    def test_cdp_ready_false_when_nothing_is_listening(self):
+        self.assertFalse(qm_session.cdp_ready())
+
+    def test_cdp_ready_true_when_the_debug_port_answers(self):
+        with mock.patch('urllib.request.urlopen', return_value=mock.MagicMock(__enter__=lambda s: s, __exit__=lambda *a: None)):
+            self.assertTrue(qm_session.cdp_ready())
+
+    def test_profile_option_attaches_to_an_already_shared_chrome_over_cdp_instead_of_a_new_window(self):
+        """When Chrome is already running with remote debugging on, the session must reuse it (a new tab), never
+        try to open a second window on the same profile."""
+        driver = qm_session.PlaywrightDriver(headless=True, use_profile=True)
+        fake_context, fake_page, fake_browser, fake_pw = mock.Mock(), mock.Mock(), mock.Mock(), mock.Mock()
+        fake_browser.contexts = [fake_context]
+        fake_context.new_page.return_value = fake_page
+        fake_page.goto.return_value = None
+        fake_pw.chromium.connect_over_cdp.return_value = fake_browser
+        with mock.patch.object(qm_session, 'cdp_ready', return_value=True):
+            with mock.patch('playwright.sync_api.sync_playwright', return_value=mock.Mock(start=lambda: fake_pw)):
+                driver.start('https://x.example/', lambda *a: None)
+        fake_pw.chromium.connect_over_cdp.assert_called_once_with('http://127.0.0.1:9222')
+        fake_pw.chromium.launch_persistent_context.assert_not_called()
+        self.assertTrue(driver.attached)
+        self.assertIs(driver.browser, fake_browser)
+
+    def test_closing_an_attached_driver_only_closes_its_own_tab_never_the_browser(self):
+        driver = qm_session.PlaywrightDriver(headless=True, use_profile=True)
+        driver.attached = True
+        driver.page, driver.browser, driver.context, driver.pw = mock.Mock(), mock.Mock(), mock.Mock(), mock.Mock()
+        driver.close()
+        driver.page.close.assert_called_once()
+        driver.pw.stop.assert_called_once()
+        driver.browser.close.assert_not_called()
+        driver.context.close.assert_not_called()
+
+    def test_launch_chrome_with_debugging_refuses_without_a_found_profile(self):
+        with mock.patch.object(qm_session, 'default_chrome_profile', return_value=None):
+            with self.assertRaises(qm_session.QmError) as ctx:
+                qm_session.launch_chrome_with_debugging()
+        self.assertIn('Could not find your Chrome profile', str(ctx.exception))
+
+    def test_launch_chrome_with_debugging_refuses_while_chrome_is_open(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, 'Google', 'Chrome', 'User Data'))
+            open(os.path.join(tmp, 'Google', 'Chrome', 'User Data', 'SingletonLock'), 'w').close()
+            with mock.patch.dict(os.environ, {'LOCALAPPDATA': tmp}):
+                with self.assertRaises(qm_session.QmError) as ctx:
+                    qm_session.launch_chrome_with_debugging()
+        self.assertIn('Close every Chrome window', str(ctx.exception))
+
+    def test_launch_chrome_with_debugging_starts_chrome_with_the_debug_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = os.path.join(tmp, 'Google', 'Chrome', 'User Data')
+            os.makedirs(profile)
+            chrome_exe = os.path.join(tmp, 'chrome.exe')
+            open(chrome_exe, 'w').close()
+            with mock.patch.dict(os.environ, {'LOCALAPPDATA': tmp}):
+                with mock.patch.object(qm_session, '_find_chrome_exe', return_value=chrome_exe):
+                    with mock.patch('subprocess.Popen') as popen:
+                        qm_session.launch_chrome_with_debugging()
+        args = popen.call_args.args[0]
+        self.assertEqual(args[0], chrome_exe)
+        self.assertIn('--remote-debugging-port=9222', args)
+        self.assertIn(f'--user-data-dir={profile}', args)
 
     def test_playwright_driver_wraps_a_failed_navigation_as_a_clear_qmerror(self):
         """start() itself turns a Page.goto network failure into the plain-words QmError (not a raw Playwright trace)."""

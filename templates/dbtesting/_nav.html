@@ -2,5 +2,6 @@
   <li class="nav-item"><a class="nav-link {% if tab == 'studio' %}active{% endif %}" href="{% url 'db_studio' %}?project={{ project.pk }}"><i class="bi bi-terminal"></i> Studio</a></li>
   <li class="nav-item"><a class="nav-link {% if tab == 'quality' %}active{% endif %}" href="{% url 'db_quality' %}?project={{ project.pk }}"><i class="bi bi-shield-check"></i> Data Quality</a></li>
   <li class="nav-item"><a class="nav-link {% if tab == 'manager' %}active{% endif %}" href="{% url 'db_manager' %}?project={{ project.pk }}"><i class="bi bi-activity"></i> Query Manager</a></li>
+  <li class="nav-item"><a class="nav-link {% if tab == 'finder' %}active{% endif %}" href="{% url 'db_finder' %}?project={{ project.pk }}"><i class="bi bi-search"></i> Finder</a></li>
   <li class="nav-item"><a class="nav-link {% if tab == 'audit' %}active{% endif %}" href="{% url 'db_audit' %}?project={{ project.pk }}"><i class="bi bi-journal-text"></i> Audit Log</a></li>
 </ul>

@@ -7,10 +7,10 @@
   .fd-table th{text-align:left;font-size:.72rem;text-transform:uppercase;color:#64748b;padding:4px 8px;border-bottom:1px solid #e2e8f0}
   .fd-table td{padding:5px 8px;border-bottom:1px solid #f1f5f9;vertical-align:top}
   .fd-chip{font-size:.7rem;background:#eef2ff;color:#3730a3;border-radius:10px;padding:1px 8px;display:inline-block;margin:1px}
-  .fd-row-toggle{cursor:pointer;color:#2563eb;font-size:.78rem}
-  .fd-rowbox{background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:6px 10px;margin:4px 0;font-size:.78rem}
+  .fd-rowbox{background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:6px 10px;margin:4px 0 8px;font-size:.78rem}
   .fd-rowbox b{color:#166534}
   .fd-empty{color:#94a3b8;font-size:.85rem;padding:10px 0}
+  .fd-link{cursor:pointer;color:#2563eb;font-size:.78rem;white-space:nowrap}
 </style>
 <div class="pf">
   <div class="pf-head mb-3 d-flex flex-wrap align-items-center gap-3">
@@ -39,7 +39,7 @@
 {% if project %}
 <script>
 window.FD = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url "db_finder_data" %}?project={{ project.pk }}',
-            columns: '{% url "db_finder_columns" %}', value: '{% url "db_finder_value" %}'};
+            search: '{% url "db_finder_search" %}'};
 </script>
 {% verbatim %}
 <script>
@@ -62,6 +62,57 @@ window.FD = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url 
   }
   function toast(msg, bad) { const t = h('div', {style: 'position:fixed;right:20px;bottom:20px;z-index:90;color:#fff;padding:7px 12px;border-radius:6px;font-size:.82rem;background:' + (bad ? '#991b1b' : '#166534')}, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); }
 
+  // A list of small text boxes with a "+ Add" button beneath, for several column names / values at once. Each
+  // gap between two rows gets its OWN small OR/AND toggle (not one single mode for the whole list), so e.g.
+  // "user_id OR id AND legal_name" is possible - a per-gap chain, left to right.
+  function termList(placeholder, onEnter) {
+    const rows = h('div', {class: 'vstack gap-1 mb-2'});
+    function opToggle() {
+      const btn = h('button', {class: 'btn btn-sm btn-outline-pf py-0 px-2', type: 'button', style: 'font-size:.72rem'}, 'OR');
+      btn.dataset.op = 'or';
+      btn.addEventListener('click', () => { const or = btn.dataset.op === 'or'; btn.dataset.op = or ? 'and' : 'or'; btn.textContent = or ? 'AND' : 'OR'; });
+      return btn;
+    }
+    function redraw() {
+      rows.innerHTML = '';
+      items.forEach((it, i) => {
+        if (i > 0) rows.append(h('div', {class: 'd-flex justify-content-center'}, it.op));
+        rows.append(it.row);
+      });
+    }
+    function removeItem(idx) {
+      if (items.length <= 1) return;
+      items.splice(idx, 1);
+      redraw();
+    }
+    const items = [];
+    function addRow() {
+      const inp = h('input', {class: 'form-control form-control-sm', placeholder});
+      inp.addEventListener('keydown', e => { if (e.key === 'Enter') onEnter(); });
+      const idx = () => items.findIndex(it => it.inp === inp);
+      const rm = h('button', {class: 'btn btn-sm btn-light border text-danger', type: 'button', title: 'Remove', onclick: () => removeItem(idx())}, h('i', {class: 'bi bi-dash-lg'}));
+      const row = h('div', {class: 'd-flex gap-1'}, inp, rm);
+      items.push({inp, row, op: opToggle()});
+      redraw();
+      return inp;
+    }
+    addRow();
+    const addBtn = h('button', {class: 'btn btn-sm btn-outline-pf', type: 'button', onclick: () => addRow().focus()}, h('i', {class: 'bi bi-plus-lg'}), ' Add');
+    return {
+      el: h('div', {}, rows, addBtn),
+      terms: () => {
+        const values = [], ops = [];
+        items.forEach((it, i) => {
+          const v = it.inp.value.trim();
+          if (!v) return;
+          if (values.length) ops.push(i > 0 ? it.op.dataset.op : 'or');
+          values.push(v);
+        });
+        return {values, ops};
+      },
+    };
+  }
+
   let dbSelect;
 
   function render() {
@@ -80,72 +131,74 @@ window.FD = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url 
   }
 
   function columnPanel() {
-    const inp = h('input', {class: 'form-control form-control-sm', placeholder: 'e.g. user_id'});
     const out = h('div', {class: 'fd-empty'}, 'Column results appear here.');
     const go = async () => {
-      const name = inp.value.trim();
-      if (!name) { toast('Type a column name.', true); return; }
+      const {values: columns, ops: column_ops} = col.terms();
+      if (!columns.length) { toast('Type a column name.', true); return; }
       out.innerHTML = '<div class="text-muted small">Searching...</div>';
-      const r = await api(FD.columns, {project: PROJECT, connection: dbSelect.value, column: name});
+      const r = await api(FD.search, {project: PROJECT, connection: dbSelect.value, columns, column_ops});
       if (!r.ok) { out.innerHTML = ''; toast(r.error || 'Could not search.', true); return; }
-      renderColumnResults(out, r.results, name);
+      renderColumnResults(out, r.results, columns.join(', '));
     };
-    inp.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+    const col = termList('e.g. user_id', go);
     return h('div', {class: 'panel mb-3'},
       h('h6', {}, 'Find by column name'),
-      h('div', {class: 'small text-muted mb-2'}, 'Type a column name - every table (in the picked database, or every connected database) that has a column with this exact name is listed.'),
-      h('div', {class: 'd-flex gap-2'}, inp, h('button', {class: 'btn btn-pf btn-sm', onclick: go}, h('i', {class: 'bi bi-search'}), ' Find')),
+      h('div', {class: 'small text-muted mb-2'}, 'Type a column name - every table (in the picked database, or every connected database) with a column of this exact name is listed. Press + Add for more than one - each gap between two gets its own OR/AND (click the toggle to switch it).'),
+      col.el,
+      h('button', {class: 'btn btn-pf btn-sm', onclick: go}, h('i', {class: 'bi bi-search'}), ' Find'),
       h('div', {class: 'mt-3'}, out));
   }
 
-  function renderColumnResults(out, results, name) {
+  function renderColumnResults(out, results, term) {
     out.innerHTML = '';
-    if (!results.length) { out.append(h('div', {class: 'fd-empty'}, 'No table has a column called "' + name + '".')); return; }
+    if (!results.length) { out.append(h('div', {class: 'fd-empty'}, 'No table has a column called "' + term + '".')); return; }
     out.append(h('table', {class: 'fd-table'},
       h('thead', {}, h('tr', {}, h('th', {}, 'Database'), h('th', {}, 'Schema'), h('th', {}, 'Table'), h('th', {}, 'Column'), h('th', {}, 'Type'))),
       h('tbody', {}, results.map(r => h('tr', {}, h('td', {}, r.connection), h('td', {}, r.schema), h('td', {}, h('b', {}, r.table)), h('td', {}, r.column), h('td', {}, h('span', {class: 'fd-chip'}, r.type || '')))))));
   }
 
   function valuePanel() {
-    const inp = h('input', {class: 'form-control form-control-sm', placeholder: 'e.g. baignova'});
     const fullRow = h('input', {type: 'checkbox', class: 'form-check-input'});
     const out = h('div', {class: 'fd-empty'}, 'Value results appear here.');
     const go = async () => {
-      const value = inp.value.trim();
-      if (!value) { toast('Type a value.', true); return; }
+      const {values, ops: value_ops} = val.terms();
+      if (!values.length) { toast('Type a value.', true); return; }
       out.innerHTML = '<div class="text-muted small">Searching every table, this can take a moment...</div>';
-      const r = await api(FD.value, {project: PROJECT, connection: dbSelect.value, value, full_row: fullRow.checked});
+      const r = await api(FD.search, {project: PROJECT, connection: dbSelect.value, values, value_ops, full_row: fullRow.checked});
       if (!r.ok) { out.innerHTML = ''; toast(r.error || 'Could not search.', true); return; }
-      renderValueResults(out, r.results, value, fullRow.checked);
+      renderValueResults(out, r.results, values.join(', '), fullRow.checked);
     };
-    inp.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+    const val = termList('e.g. baignova', go);
     return h('div', {class: 'panel mb-3'},
       h('h6', {}, 'Find by value'),
-      h('div', {class: 'small text-muted mb-2'}, 'Type a value - every table/row holding a cell equal to it is listed (case-insensitive for text). Tick the box to bring back the whole row wherever it matches, not just the table and column.'),
+      h('div', {class: 'small text-muted mb-2'}, 'Type a value - every table/column holding a cell equal to it is listed (case-insensitive for text). Press + Add for more than one - each gap between two gets its own OR/AND (click the toggle to switch it). Tick the box to bring back the whole row wherever it matches.'),
+      val.el,
       h('div', {class: 'd-flex gap-2 align-items-center flex-wrap'},
-        inp, h('button', {class: 'btn btn-pf btn-sm', onclick: go}, h('i', {class: 'bi bi-search'}), ' Find'),
+        h('button', {class: 'btn btn-pf btn-sm', onclick: go}, h('i', {class: 'bi bi-search'}), ' Find'),
         h('label', {class: 'form-check small mb-0 ms-2'}, fullRow, ' Bring the whole row')),
       h('div', {class: 'mt-3'}, out));
   }
 
-  function renderValueResults(out, results, value, fullRow) {
+  function renderValueResults(out, results, term, fullRow) {
     out.innerHTML = '';
     const errors = results.filter(r => r.error);
     const hits = results.filter(r => !r.error);
     errors.forEach(e => out.append(h('div', {class: 'small text-danger'}, e.connection + ': ' + e.error)));
-    if (!hits.length && !errors.length) { out.append(h('div', {class: 'fd-empty'}, 'No table holds a cell equal to "' + value + '".')); return; }
-    if (!hits.length) return;
-    hits.forEach(r => {
-      const head = h('div', {class: 'd-flex align-items-center gap-2 flex-wrap mb-1'},
-        h('b', {}, r.table), h('span', {class: 'small text-muted'}, r.connection + (r.schema ? ' · ' + r.schema : '')),
-        r.columns.map(c => h('span', {class: 'fd-chip'}, c)));
-      const box = h('div', {class: 'mb-3 pb-2 border-bottom'}, head);
-      if (fullRow && r.rows && r.rows.length) {
-        r.rows.forEach(row => box.append(h('div', {class: 'fd-rowbox'},
-          Object.entries(row.row).map(([k, v]) => h('div', {}, h('b', {}, row.matched_columns.includes(k) ? k + ' ✓' : k), ': ' + (v === null ? 'NULL' : String(v)))))));
-      }
-      out.append(box);
-    });
+    if (!hits.length) { if (!errors.length) out.append(h('div', {class: 'fd-empty'}, 'No table holds a cell equal to "' + term + '".')); return; }
+    const head = ['Database', 'Schema', 'Table', 'Column', 'Value'].concat(fullRow ? ['Row'] : []);
+    out.append(h('table', {class: 'fd-table'},
+      h('thead', {}, h('tr', {}, head.map(c => h('th', {}, c)))),
+      h('tbody', {}, hits.map(r => {
+        const tr = h('tr', {}, [r.connection, r.schema, h('b', {}, r.table), r.column, String(r.value)].map(c => h('td', {}, c)));
+        if (fullRow && r.row) {
+          const link = h('span', {class: 'fd-link'}, 'View row');
+          const box = h('div', {class: 'fd-rowbox', style: 'display:none'},
+            Object.entries(r.row).map(([k, v]) => h('div', {}, h('b', {}, k), ': ' + (v === null ? 'NULL' : String(v)))));
+          link.addEventListener('click', () => { box.style.display = box.style.display === 'none' ? '' : 'none'; });
+          tr.append(h('td', {}, link, box));
+        } else if (fullRow) tr.append(h('td', {}));
+        return tr;
+      }))));
   }
 
   async function load() {

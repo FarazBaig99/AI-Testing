@@ -288,64 +288,121 @@ class FinderTests(TestCase):
         except OSError:
             pass
 
-    def test_find_columns_lists_every_table_with_that_column(self):
-        hits = finder.find_columns([self.conn], 'user_id')
-        self.assertEqual(sorted(h['table'] for h in hits), ['orders', 'users'])
-        self.assertEqual(len(finder.find_columns([self.conn], 'USER_ID')), 2)          # case-insensitive
-        self.assertEqual(finder.find_columns([self.conn], 'nope'), [])
-        self.assertEqual(finder.find_columns([self.conn], '   '), [])
+    def test_split_terms_trims_dedupes_and_caps(self):
+        self.assertEqual(finder.split_terms(' a, b ,a, , c'), ['a', 'b', 'c'])
+        self.assertEqual(finder.split_terms(''), [])
+        self.assertEqual(len(finder.split_terms(','.join(str(i) for i in range(30)))), finder.MAX_TERMS)
 
-    def test_find_columns_refreshes_an_unloaded_schema_itself(self):
+    def test_columns_only_lists_every_table_with_any_of_those_columns(self):
+        hits = finder.find([self.conn], columns=['user_id'])
+        self.assertEqual(sorted(h['table'] for h in hits), ['orders', 'users'])
+        self.assertTrue(all('value' not in h for h in hits))              # a pure schema lookup: no data was read
+        self.assertEqual(len(finder.find([self.conn], columns=['USER_ID'])), 2)      # case-insensitive
+        self.assertEqual(finder.find([self.conn], columns=['nope']), [])
+        self.assertEqual(finder.find([self.conn]), [])                     # nothing given at all
+
+    def test_several_column_names_together_are_ORd(self):
+        hits = finder.find([self.conn], columns=['user_id', 'message'])
+        self.assertEqual(sorted((h['table'], h['column']) for h in hits),
+                         [('logs', 'message'), ('orders', 'user_id'), ('users', 'user_id')])
+
+    def test_column_ops_and_requires_every_column_in_the_same_table(self):
+        """user_id AND username together - only a table with BOTH qualifies, not one with just user_id."""
+        hits = finder.find([self.conn], columns=['user_id', 'username'], column_ops=['and'])
+        self.assertEqual({h['table'] for h in hits}, {'users'})
+        self.assertEqual(sorted(h['column'] for h in hits), ['user_id', 'username'])
+        # orders has user_id but not username, so with 'and' it is skipped entirely
+        self.assertEqual(finder.find([self.conn], columns=['user_id', 'nope'], column_ops=['and']), [])
+
+    def test_column_ops_mix_or_and_and_per_gap(self):
+        """('user_id' OR 'message') AND 'note' - a per-gap chain, not one single mode for the whole list.
+        users/logs only satisfy the OR half, not the AND with 'note', so they must not qualify; orders has
+        both user_id and note, so it must."""
+        hits = finder.find([self.conn], columns=['user_id', 'message', 'note'], column_ops=['or', 'and'])
+        self.assertEqual({h['table'] for h in hits}, {'orders'})
+        self.assertEqual(sorted(h['column'] for h in hits), ['note', 'user_id'])
+
+    def test_columns_refreshes_an_unloaded_schema_itself(self):
         self.assertIsNone(self.conn.schema_loaded_at)
-        self.assertTrue(finder.find_columns([self.conn], 'user_id'))
+        self.assertTrue(finder.find([self.conn], columns=['user_id']))
         self.conn.refresh_from_db()
         self.assertIsNotNone(self.conn.schema_loaded_at)
 
-    def test_find_value_matches_text_case_insensitively_and_skips_non_matching_tables(self):
-        results = finder.find_value([self.conn], 'BAIGNOVA')
-        tables = {r['table']: r['columns'] for r in results}
-        self.assertEqual(tables.get('users'), ['username'])
-        self.assertIn('note', tables.get('orders', []))
-        self.assertNotIn('logs', tables)
+    def test_value_only_names_the_column_it_matched_in_every_table(self):
+        hits = finder.find([self.conn], values=['BAIGNOVA'])
+        by_table = {(h['table'], h['column']): h['value'] for h in hits}
+        self.assertEqual(by_table.get(('users', 'username')), 'baignova')
+        self.assertEqual(by_table.get(('orders', 'note')), 'baignova')
+        self.assertNotIn('logs', {h['table'] for h in hits})
 
-    def test_find_value_without_full_row_brings_no_rows(self):
-        results = finder.find_value([self.conn], 'baignova')
-        self.assertTrue(results)
-        self.assertTrue(all(r['rows'] == [] for r in results))
+    def test_value_only_without_full_row_brings_no_row(self):
+        hits = finder.find([self.conn], values=['baignova'])
+        self.assertTrue(hits)
+        self.assertTrue(all('row' not in h for h in hits))
 
-    def test_find_value_with_full_row_brings_the_matching_rows(self):
-        results = finder.find_value([self.conn], 'baignova', full_row=True)
-        users_hit = next(r for r in results if r['table'] == 'users')
-        self.assertEqual(len(users_hit['rows']), 1)
-        self.assertEqual(users_hit['rows'][0]['row']['username'], 'baignova')
-        self.assertEqual(users_hit['rows'][0]['matched_columns'], ['username'])
+    def test_value_only_with_full_row_brings_the_matching_row(self):
+        hits = finder.find([self.conn], values=['baignova'], full_row=True)
+        users_hit = next(h for h in hits if h['table'] == 'users')
+        self.assertEqual(users_hit['column'], 'username')
+        self.assertEqual(users_hit['row']['username'], 'baignova')
 
-    def test_find_value_numeric_compares_numeric_columns_too(self):
-        results = finder.find_value([self.conn], '1', full_row=True)
-        tables = {r['table'] for r in results}
-        self.assertIn('users', tables)     # user_id = 1
-        self.assertIn('orders', tables)    # user_id = 1 on order 10
+    def test_value_only_numeric_compares_numeric_columns_too(self):
+        hits = finder.find([self.conn], values=['1'])
+        tables = {h['table'] for h in hits}
+        self.assertIn('users', tables)      # user_id = 1
+        self.assertIn('orders', tables)     # user_id = 1 on order 10
+        self.assertIn('logs', tables)       # id = 1
 
-    def test_find_value_skips_binary_columns(self):
+    def test_columns_and_values_together_restrict_the_search_and_name_both(self):
+        """The exact scenario the feature exists for: several column names AND several values at once - every
+        result row must unambiguously say which column held which value."""
+        hits = finder.find([self.conn], columns=['username', 'note'], values=['baignova', 'other'])
+        pairs = {(h['table'], h['column'], h['value']) for h in hits}
+        self.assertEqual(pairs, {('users', 'username', 'baignova'), ('users', 'username', 'other'),
+                                 ('orders', 'note', 'baignova')})
+        # 'message' is not in the requested columns, so logs (which only matches on 'message') is never touched
+        self.assertNotIn('logs', {h['table'] for h in hits})
+
+    def test_columns_and_values_together_with_full_row_still_brings_the_entire_row(self):
+        """Restricting the search to a column must not restrict "the whole row" to just that column."""
+        hits = finder.find([self.conn], columns=['username'], values=['baignova'], full_row=True)
+        row = hits[0]['row']
+        self.assertEqual(set(row), {'user_id', 'username', 'email'})
+        self.assertEqual(row['user_id'], 1)
+        self.assertEqual(row['email'], 'b@x.com')
+
+    def test_value_ops_and_keeps_only_a_row_that_holds_every_value(self):
+        """baignova AND b@x.com - users row 1 has both (in different columns), so it survives; row 2 has
+        neither. baignova AND other can never both be true in one row (different users), so nothing survives."""
+        hits = finder.find([self.conn], values=['baignova', 'b@x.com'], value_ops=['and'])
+        pairs = {(h['table'], h['column'], h['value']) for h in hits}
+        self.assertEqual(pairs, {('users', 'username', 'baignova'), ('users', 'email', 'b@x.com')})
+        self.assertEqual(finder.find([self.conn], values=['baignova', 'other'], value_ops=['and']), [])
+
+    def test_columns_and_values_together_ignore_a_column_not_present_in_a_table(self):
+        hits = finder.find([self.conn], columns=['email'], values=['b@x.com'])
+        self.assertEqual([(h['table'], h['column']) for h in hits], [('users', 'email')])
+
+    def test_skips_binary_columns(self):
         db = sqlite3.connect(self.path)
         db.execute('CREATE TABLE blobs (id INTEGER, data BLOB)')
         db.execute('INSERT INTO blobs VALUES (1, ?)', (b'baignova',))
         db.commit()
         db.close()
         schema.refresh(self.conn)
-        results = finder.find_value([self.conn], 'baignova')
-        self.assertNotIn('blobs', {r['table'] for r in results})
+        hits = finder.find([self.conn], values=['baignova'])
+        self.assertNotIn('blobs', {h['table'] for h in hits})
 
-    def test_find_value_reports_a_connection_it_cannot_read_instead_of_failing_the_whole_search(self):
+    def test_reports_a_connection_it_cannot_read_instead_of_failing_the_whole_search(self):
         bad = DbConnection.objects.create(project=self.project, name='bad', db_type='sqlite',
                                           database='/no/such/file/finder-test.db')
-        results = finder.find_value([bad], 'baignova')
-        self.assertEqual(len(results), 1)
-        self.assertIn('error', results[0])
+        hits = finder.find([bad], values=['baignova'])
+        self.assertEqual(len(hits), 1)
+        self.assertIn('error', hits[0])
 
-    def test_find_value_empty_input_returns_nothing(self):
-        self.assertEqual(finder.find_value([self.conn], ''), [])
-        self.assertEqual(finder.find_value([self.conn], None), [])
+    def test_empty_input_returns_nothing(self):
+        self.assertEqual(finder.find([self.conn], columns=[], values=[]), [])
+        self.assertEqual(finder.find([self.conn], values=['']), [])
 
 
 class FinderViewTests(TestCase):
@@ -374,7 +431,7 @@ class FinderViewTests(TestCase):
     def test_requires_login(self):
         self.client.logout()
         self.assertEqual(self.client.get(reverse('db_finder')).status_code, 302)
-        self.assertEqual(self.post('db_finder_columns', {}).status_code, 302)
+        self.assertEqual(self.post('db_finder_search', {}).status_code, 302)
 
     def test_finder_page_and_data(self):
         self.assertEqual(self.client.get(reverse('db_finder')).status_code, 200)
@@ -383,20 +440,40 @@ class FinderViewTests(TestCase):
         self.assertEqual([c['name'] for c in data['connections']], ['local'])
         self.assertTrue(data['connections'][0]['supported'])
 
-    def test_finder_columns_endpoint(self):
-        r = self.post('db_finder_columns', {'project': self.project.pk, 'connection': 'all', 'column': 'user_id'}).json()
+    def test_search_endpoint_columns_only(self):
+        r = self.post('db_finder_search', {'project': self.project.pk, 'connection': 'all', 'columns': 'user_id'}).json()
         self.assertTrue(r['ok'])
+        self.assertEqual(r['mode'], 'schema')
         self.assertEqual(r['results'][0]['table'], 'users')
-        r = self.post('db_finder_columns', {'project': self.project.pk, 'connection': 'all', 'column': ''}).json()
+        r = self.post('db_finder_search', {'project': self.project.pk, 'connection': 'all'}).json()
         self.assertFalse(r['ok'])
 
-    def test_finder_value_endpoint_with_and_without_full_row(self):
-        r = self.post('db_finder_value', {'project': self.project.pk, 'connection': 'all', 'value': 'baignova'}).json()
+    def test_search_endpoint_value_with_and_without_full_row(self):
+        r = self.post('db_finder_search', {'project': self.project.pk, 'connection': 'all', 'values': 'baignova'}).json()
         self.assertTrue(r['ok'])
-        self.assertEqual(r['results'][0]['rows'], [])
-        r = self.post('db_finder_value', {'project': self.project.pk, 'connection': self.conn.pk, 'value': 'baignova',
-                                          'full_row': True}).json()
-        self.assertEqual(r['results'][0]['rows'][0]['row']['username'], 'baignova')
+        self.assertEqual(r['mode'], 'value')
+        self.assertNotIn('row', r['results'][0])
+        r = self.post('db_finder_search', {'project': self.project.pk, 'connection': self.conn.pk, 'values': 'baignova',
+                                           'full_row': True}).json()
+        self.assertEqual(r['results'][0]['row']['username'], 'baignova')
+
+    def test_search_endpoint_accepts_term_lists_and_per_gap_ops(self):
+        db = sqlite3.connect(self.path)
+        db.execute("CREATE TABLE legal (user_id INTEGER, legal_name TEXT)")
+        db.execute("INSERT INTO legal VALUES (1, 'x')")
+        db.commit()
+        db.close()
+        r = self.post('db_finder_search', {'project': self.project.pk, 'connection': 'all',
+                                           'columns': ['user_id', 'legal_name'], 'column_ops': ['and']}).json()
+        self.assertTrue(r['ok'])
+        self.assertEqual({x['table'] for x in r['results']}, {'legal'})
+
+    def test_search_endpoint_columns_and_values_together(self):
+        r = self.post('db_finder_search', {'project': self.project.pk, 'connection': 'all',
+                                           'columns': 'username', 'values': 'baignova'}).json()
+        self.assertTrue(r['ok'])
+        self.assertEqual(r['results'][0]['column'], 'username')
+        self.assertEqual(r['results'][0]['value'], 'baignova')
 
 
 class SplitStatementsTests(TestCase):

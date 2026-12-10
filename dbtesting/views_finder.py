@@ -36,27 +36,37 @@ def _connections(project, connection_id):
     return [c] if c and c.db_type in SUPPORTED_TYPES else []
 
 
-@login_required
-@require_POST
-def finder_columns(request):
-    data = _body(request)
-    project = get_object_or_404(Project, pk=data.get('project') or 0)
-    name = str(data.get('column', '')).strip()[:200]
-    if not name:
-        return JsonResponse({'ok': False, 'error': 'Enter a column name.'}, status=400)
-    connections = _connections(project, data.get('connection'))
-    return JsonResponse({'ok': True, 'results': finder.find_columns(connections, name)})
+def _terms(raw):
+    """A clean list of terms from either a JSON array (the Finder UI's "+ Add" rows - kept in order, not
+    deduplicated, so it stays aligned with the per-gap AND/OR list sent alongside it) or a comma-separated,
+    deduplicated string (kept for anyone calling the endpoint directly without per-gap operators)."""
+    if isinstance(raw, list):
+        out = [str(item).strip()[:MAX_VALUE_LEN] for item in raw if str(item).strip()]
+        return out[:finder.MAX_TERMS]
+    return finder.split_terms(str(raw or '')[:MAX_VALUE_LEN])
+
+
+def _ops(raw):
+    """A plain list of 'and'/'or' strings - one per gap between consecutive terms - straight from the request;
+    finder.find pads/truncates it to fit however many terms actually survive."""
+    return [str(o).lower() for o in raw] if isinstance(raw, list) else []
 
 
 @login_required
 @require_POST
-def finder_value(request):
+def finder_search(request):
+    """One or more column names, one or more values, or both together (see finder.find for exactly what that
+    combination means). Every result names both the column and the value that matched, so combining several of
+    each is never ambiguous. column_ops/value_ops: one 'and'/'or' per gap between consecutive columns/values, so
+    e.g. ['user_id', 'id', 'legal_name'] with ops ['or', 'and'] means (user_id OR id) AND legal_name."""
     data = _body(request)
     project = get_object_or_404(Project, pk=data.get('project') or 0)
-    value = str(data.get('value', '')).strip()[:MAX_VALUE_LEN]
-    if not value:
-        return JsonResponse({'ok': False, 'error': 'Enter a value.'}, status=400)
+    columns = _terms(data.get('columns'))
+    values = _terms(data.get('values'))
+    if not columns and not values:
+        return JsonResponse({'ok': False, 'error': 'Enter a column name, a value, or both.'}, status=400)
     connections = _connections(project, data.get('connection'))
-    results = finder.find_value(connections, value, full_row=bool(data.get('full_row')),
-                                row_limit=data.get('row_limit') or finder.DEFAULT_ROW_LIMIT)
-    return JsonResponse({'ok': True, 'results': results})
+    results = finder.find(connections, columns=columns, values=values, full_row=bool(data.get('full_row')),
+                          row_limit=data.get('row_limit') or finder.DEFAULT_ROW_LIMIT,
+                          column_ops=_ops(data.get('column_ops')), value_ops=_ops(data.get('value_ops')))
+    return JsonResponse({'ok': True, 'results': results, 'mode': 'value' if values else 'schema'})

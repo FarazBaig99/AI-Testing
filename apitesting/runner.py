@@ -189,33 +189,48 @@ def _response(resp, started):
             'language': guess_language(content_type, body) if is_text else 'text', 'truncated': truncated}
 
 
-def send(spec, env=None, files=None, opener=None, jar=None):
-    """Send the request; never raises. Returns the response dict or {'ok': False, 'error': ...}."""
+def send(spec, env=None, files=None, opener=None, jar=None, rmq=True):
+    """Send the request; never raises. Returns the response dict or {'ok': False, 'error': ...}.
+
+    When `rmq` is true (the default) and `env` maps a queue to this URL (see rmq.find_queue_map), the send is
+    watched: result['rmq'] then carries what RabbitMQ's counters/tracing saw around the call (see rmq.watch).
+    Callers that create many requests per second (load/performance runs) should pass rmq=False.
+    """
     started = time.monotonic()
     try:
         method, url, headers, data = build(spec, env, files)
     except RequestError as exc:
         return {'ok': False, 'error': str(exc), 'ms': 0}
-    req = Request(url, data=data, headers=headers, method=method)
-    try:
-        verify = spec.get('verify_ssl', True)
-        resp = (opener or _open)(req, TIMEOUT, verify) if jar is None else (opener or _open)(req, TIMEOUT, verify, jar=jar)
-        with resp:
-            result = _response(resp, started)
-    except HTTPError as exc:
-        result = _response(exc, started)
-    except (URLError, OSError, ValueError, http.client.HTTPException) as exc:
-        reason = getattr(exc, 'reason', exc)
-        text = str(reason)
-        if isinstance(reason, ssl.SSLError) or 'CERTIFICATE' in text.upper():
-            text += ' (turn off SSL certificate verification in Settings to send anyway)'
-        elif 'timed out' in text:
-            text = f'Request timed out after {TIMEOUT} s'
-        return {'ok': False, 'error': f'Could not send request: {text}', 'url': url,
-                'ms': int((time.monotonic() - started) * 1000)}
-    except Exception as exc:        # last resort: a send must never raise, so the UI gets a body and a diagnosis
-        return {'ok': False, 'error': f'Could not send request: {exc}', 'url': url,
-                'ms': int((time.monotonic() - started) * 1000)}
-    result['url'] = url
-    result['method'] = method
+
+    def _do():
+        req = Request(url, data=data, headers=headers, method=method)
+        try:
+            verify = spec.get('verify_ssl', True)
+            resp = (opener or _open)(req, TIMEOUT, verify) if jar is None else (opener or _open)(req, TIMEOUT, verify, jar=jar)
+            with resp:
+                result = _response(resp, started)
+        except HTTPError as exc:
+            result = _response(exc, started)
+        except (URLError, OSError, ValueError, http.client.HTTPException) as exc:
+            reason = getattr(exc, 'reason', exc)
+            text = str(reason)
+            if isinstance(reason, ssl.SSLError) or 'CERTIFICATE' in text.upper():
+                text += ' (turn off SSL certificate verification in Settings to send anyway)'
+            elif 'timed out' in text:
+                text = f'Request timed out after {TIMEOUT} s'
+            return {'ok': False, 'error': f'Could not send request: {text}', 'url': url,
+                    'ms': int((time.monotonic() - started) * 1000)}
+        except Exception as exc:    # last resort: a send must never raise, so the UI gets a body and a diagnosis
+            return {'ok': False, 'error': f'Could not send request: {exc}', 'url': url,
+                    'ms': int((time.monotonic() - started) * 1000)}
+        result['url'] = url
+        result['method'] = method
+        return result
+
+    if not rmq or env is None:
+        return _do()
+    from . import rmq as rmq_mod
+    result, watch_out = rmq_mod.watch(env, url, (data or b'').decode('utf-8', errors='replace'), _do)
+    if watch_out is not None:
+        result['rmq'] = watch_out
     return result

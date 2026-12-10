@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+{% block title %}RabbitMQ - {{ env.name }} - {{ project.name }}{% endblock %}
+{% block content %}
+<nav class="small text-muted mb-2"><a href="{% url 'project_list' %}">Test Management</a> / <a href="{% url 'project_detail' project.pk %}">{{ project.name }}</a> / <a href="{% url 'api_environments' project.pk %}">Environments</a> / RabbitMQ · {{ env.name }}</nav>
+<div class="card p-3 mb-3 d-flex flex-row align-items-start">
+  <div>
+    <h4 class="fw-bold mb-0"><i class="bi bi-hdd-rack text-primary"></i> RabbitMQ &middot; {{ env.name }}</h4>
+    <small class="text-muted">How tests watch the queues of <b>{{ env.name }}</b>. Watch only: BaigNova never sends to a queue or takes a message from one.</small>
+  </div>
+  <div class="ms-auto">
+    <a href="{% url 'api_environments' project.pk %}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-left"></i> Back</a>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-lg-6">
+    <div class="card p-3">
+      <h6 class="fw-bold">Connection</h6>
+      <small class="text-muted d-block mb-3">Two separate ways of looking, each with its own RabbitMQ user. Counters answer "did it arrive, get picked up, or fail?" and need nothing changed on the broker. Content shows what the message said, and needs tracing switched on. Fill in one half or both.</small>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="save">
+        <h6 class="small fw-bold text-uppercase text-muted mt-2">Queue numbers (counters)</h6>
+        <small class="text-muted d-block mb-2">Read from RabbitMQ's web console. The user needs the <code>monitoring</code> tag and no queue permissions.</small>
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">Console address</label>
+          <input class="form-control form-control-sm" name="console_url" value="{{ conn.console_url }}" placeholder="http://broker-host:15672">
+        </div>
+        <div class="row g-2 mb-3">
+          <div class="col"><label class="form-label small fw-semibold">Console user</label>
+            <input class="form-control form-control-sm" name="console_user" value="{{ conn.console_user }}"></div>
+          <div class="col"><label class="form-label small fw-semibold">Password</label>
+            <input type="password" class="form-control form-control-sm" name="console_password" placeholder="{% if conn.console_password %}saved — leave blank to keep{% else %}not set{% endif %}">
+            {% if conn.console_password %}<div class="form-check mt-1"><input type="checkbox" class="form-check-input" name="clear_console_password" id="ccp"><label class="form-check-label small" for="ccp">Clear it</label></div>{% endif %}
+          </div>
+        </div>
+
+        <h6 class="small fw-bold text-uppercase text-muted">Message content</h6>
+        <small class="text-muted d-block mb-2">Read through RabbitMQ's tracing, with a throw-away queue of BaigNova's own. Whoever runs the broker must switch tracing on (<code>rabbitmqctl trace_on</code>), and the user should only be allowed to read the queues listed on the right.</small>
+        <div class="row g-2 mb-2">
+          <div class="col-8"><label class="form-label small fw-semibold">Broker address</label>
+            <input class="form-control form-control-sm" name="broker_host" value="{{ conn.broker_host }}" placeholder="broker-host"></div>
+          <div class="col-4"><label class="form-label small fw-semibold">Port</label>
+            <input class="form-control form-control-sm" name="broker_port" value="{{ conn.broker_port }}"></div>
+        </div>
+        <div class="row g-2 mb-2">
+          <div class="col"><label class="form-label small fw-semibold">Watch user</label>
+            <input class="form-control form-control-sm" name="watch_user" value="{{ conn.watch_user }}"></div>
+          <div class="col"><label class="form-label small fw-semibold">Password</label>
+            <input type="password" class="form-control form-control-sm" name="watch_password" placeholder="{% if conn.watch_password %}saved — leave blank to keep{% else %}not set{% endif %}">
+            {% if conn.watch_password %}<div class="form-check mt-1"><input type="checkbox" class="form-check-input" name="clear_watch_password" id="cwp"><label class="form-check-label small" for="cwp">Clear it</label></div>{% endif %}
+          </div>
+        </div>
+        <div class="form-check mb-3">
+          <input type="checkbox" class="form-check-input" name="use_tls" id="tls" {% if conn.use_tls %}checked{% endif %}>
+          <label class="form-check-label small" for="tls">Use TLS on the message port (usually 5671)</label>
+        </div>
+
+        <h6 class="small fw-bold text-uppercase text-muted">Both</h6>
+        <div class="row g-2 mb-2">
+          <div class="col"><label class="form-label small fw-semibold">Virtual host</label>
+            <input class="form-control form-control-sm" name="vhost" value="{{ conn.vhost }}"></div>
+          <div class="col"><label class="form-label small fw-semibold">Timeout (s)</label>
+            <input class="form-control form-control-sm" name="timeout_s" value="{{ conn.timeout_s }}"></div>
+        </div>
+        <div class="form-check mb-3">
+          <input type="checkbox" class="form-check-input" name="verify_cert" id="vc" {% if conn.verify_cert %}checked{% endif %}>
+          <label class="form-check-label small" for="vc">Check the broker's certificate (untick for a private one)</label>
+        </div>
+        <button class="btn btn-primary btn-sm"><i class="bi bi-check"></i> Save changes</button>
+      </form>
+      <form method="post" class="d-inline">{% csrf_token %}<input type="hidden" name="action" value="test">
+        <button class="btn btn-outline-secondary btn-sm mt-2"><i class="bi bi-wifi"></i> Test connection</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="col-lg-6">
+    <div class="card p-3 mb-3">
+      <h6 class="fw-bold">Queues</h6>
+      <small class="text-muted d-block mb-2">A test names a queue by its friendly name (the queue "{{ queues.0.name|default:'fwb_in' }}"), so if a queue is renamed on the broker you change it once here. The same name can point at a different queue on each environment.</small>
+      {% for q in queues %}
+        <div class="border rounded p-2 mb-2">
+          <div class="d-flex">
+            <div>
+              <b>{{ q.name }}</b><br>
+              <span class="small font-monospace text-muted">{{ q.queue_name }}</span><br>
+              <span class="small text-muted">failures: {{ q.dlq }}</span><br>
+              <span class="small text-muted">fed by requests containing: {{ q.path_contains|default:"(not set)" }}</span>
+              {% if q.note %}<br><span class="small text-muted">{{ q.note }}</span>{% endif %}
+            </div>
+            <div class="ms-auto">
+              <button type="button" class="btn btn-sm btn-link" onclick="editQueue({{ q.pk }}, '{{ q.name|escapejs }}', '{{ q.queue_name|escapejs }}', '{{ q.failures_queue|escapejs }}', '{{ q.path_contains|escapejs }}', '{{ q.note|escapejs }}')"><i class="bi bi-pencil"></i></button>
+              <form method="post" action="{% url 'api_rmq_queue_delete' project.pk env.pk q.pk %}" class="d-inline" onsubmit="return confirm('Remove queue {{ q.name|escapejs }}?');">{% csrf_token %}
+                <button class="btn btn-sm btn-link text-danger"><i class="bi bi-trash"></i></button>
+              </form>
+            </div>
+          </div>
+        </div>
+      {% empty %}
+        <div class="text-muted small py-2">No queues mapped yet.</div>
+      {% endfor %}
+    </div>
+
+    <div class="card p-3">
+      <h6 class="fw-bold" id="queue-form-title">Add queue</h6>
+      <form method="post" action="{% url 'api_rmq_queue_save' project.pk env.pk %}" id="queue-form">
+        {% csrf_token %}
+        <input type="hidden" name="id" id="q-id" value="">
+        <div class="row g-2 mb-2">
+          <div class="col">
+            <label class="form-label small fw-semibold">Name tests use</label>
+            <input class="form-control form-control-sm" name="name" id="q-name" placeholder="ffm_in" required>
+          </div>
+          <div class="col">
+            <label class="form-label small fw-semibold">Queue on the broker</label>
+            <input class="form-control form-control-sm" name="queue_name" id="q-queue-name" placeholder="ffm-message-received.cargo-management" required>
+          </div>
+        </div>
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">Failures go to (optional)</label>
+          <input class="form-control form-control-sm" name="failures_queue" id="q-failures" placeholder="defaults to &lt;queue&gt;.dlq">
+        </div>
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">Fed by requests whose address contains (optional)</label>
+          <input class="form-control form-control-sm" name="path_contains" id="q-path" placeholder="ffm">
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Note (optional)</label>
+          <input class="form-control form-control-sm" name="note" id="q-note">
+        </div>
+        <button class="btn btn-primary btn-sm"><i class="bi bi-plus"></i> Save queue</button>
+        <button type="button" class="btn btn-link btn-sm" onclick="resetQueueForm()">Cancel edit</button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<script>
+function editQueue(id, name, queueName, failures, pathContains, note) {
+  document.getElementById('q-id').value = id;
+  document.getElementById('q-name').value = name;
+  document.getElementById('q-queue-name').value = queueName;
+  document.getElementById('q-failures').value = failures;
+  document.getElementById('q-path').value = pathContains;
+  document.getElementById('q-note').value = note;
+  document.getElementById('queue-form-title').textContent = 'Edit queue: ' + name;
+  document.getElementById('queue-form').scrollIntoView({behavior: 'smooth'});
+}
+function resetQueueForm() {
+  document.getElementById('queue-form').reset();
+  document.getElementById('q-id').value = '';
+  document.getElementById('queue-form-title').textContent = 'Add queue';
+}
+</script>
+{% endblock %}

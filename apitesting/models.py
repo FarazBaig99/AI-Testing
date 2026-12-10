@@ -683,3 +683,91 @@ class WorkflowRun(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+
+
+# ---------- RabbitMQ watching (RMQ Consumer Actions) ----------
+# Watch-only: BaigNova never publishes to a queue or consumes (acks) a real message. It reads RabbitMQ's own
+# management-API counters and its tracing-exchange copies, the same way PSW ATAS's RMQ Status / RMQ Consumer
+# Actions do, so an XML/JSON call that is actually handled through RabbitMQ can be verified end to end.
+
+class RmqConnection(models.Model):
+    """How this environment's tests watch its broker. Two independent halves - fill in one or both:
+    counters (RabbitMQ management HTTP API: did it arrive / get picked up / fail) and message content
+    (RabbitMQ tracing exchange: what the message said). Neither needs any permission to publish or consume."""
+    environment = models.OneToOneField(Environment, on_delete=models.CASCADE, related_name='rmq_connection')
+    # counters: management HTTP API (user needs the "monitoring" tag, no queue permissions)
+    console_url = models.CharField('Console address', max_length=500, blank=True)
+    console_user = models.CharField(max_length=200, blank=True)
+    console_password = models.CharField(max_length=255, blank=True)
+    # message content: AMQP tracing (broker must have tracing switched on; user may only read the queues below)
+    broker_host = models.CharField(max_length=255, blank=True)
+    broker_port = models.PositiveIntegerField(default=5672)
+    watch_user = models.CharField(max_length=200, blank=True)
+    watch_password = models.CharField(max_length=255, blank=True)
+    use_tls = models.BooleanField('Use TLS on the message port', default=False)
+    # shared
+    vhost = models.CharField('Virtual host', max_length=200, default='/')
+    timeout_s = models.PositiveIntegerField('Timeout (s)', default=10)
+    verify_cert = models.BooleanField("Check the broker's certificate", default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f'RabbitMQ · {self.environment}'
+
+    @property
+    def has_counters(self):
+        return bool(self.console_url and self.console_user)
+
+    @property
+    def has_tracing(self):
+        return bool(self.broker_host and self.watch_user)
+
+
+class RmqQueueMap(models.Model):
+    """A queue a test can watch, named by its friendly name (what a test/trigger refers to) so the real queue
+    can be renamed on the broker without touching any test. `path_contains` auto-attaches this queue's watch to
+    any API call whose resolved URL contains that substring (e.g. "ffm" on a call to ".../xffmV4")."""
+    environment = models.ForeignKey(Environment, on_delete=models.CASCADE, related_name='rmq_queues')
+    name = models.CharField('Name tests use', max_length=200)
+    queue_name = models.CharField('Queue on the broker', max_length=500)
+    failures_queue = models.CharField('Failures go to', max_length=500, blank=True)
+    path_contains = models.CharField('Fed by requests whose address contains', max_length=200, blank=True)
+    note = models.CharField(max_length=500, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['name']
+        unique_together = ('environment', 'name')
+
+    def __str__(self):
+        return f'{self.name} ({self.queue_name})'
+
+    @property
+    def dlq(self):
+        return self.failures_queue or f'{self.queue_name}.dlq'
+
+
+class RmqWatchResult(models.Model):
+    """What watching a queue around one API call found. Attached to whichever kind of send produced the call:
+    a single workspace send (`request_run`) or one step of a collection run (`run_result`)."""
+    STATUSES = [('passed', 'Passed'), ('failed', 'Failed'), ('no_message', 'No message'), ('error', 'Error')]
+
+    queue_map = models.ForeignKey(RmqQueueMap, on_delete=models.SET_NULL, null=True, blank=True, related_name='watches')
+    request_run = models.ForeignKey(RequestRun, on_delete=models.CASCADE, null=True, blank=True, related_name='rmq_watches')
+    run_result = models.ForeignKey(RunResult, on_delete=models.CASCADE, null=True, blank=True, related_name='rmq_watches')
+    status = models.CharField(max_length=20, choices=STATUSES, default='no_message')
+    published_delta = models.IntegerField(default=0)
+    picked_up_delta = models.IntegerField(default=0)
+    acknowledged_delta = models.IntegerField(default=0)
+    failures_delta = models.IntegerField(default=0)
+    consumed_body = models.TextField(blank=True)      # the traced message, sensitive fields masked
+    matched = models.BooleanField(default=False)      # consumed_body was correlated to this request's sent body
+    consumed_at = models.DateTimeField(null=True, blank=True)
+    error = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['id']
+
+    def __str__(self):
+        return f'RMQ watch · {self.queue_map} · {self.status}'

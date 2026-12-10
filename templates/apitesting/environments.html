@@ -28,6 +28,7 @@
             <td class="text-center">{{ e.n_cases }}</td>
             <td class="text-end text-nowrap">
               <a href="{% url 'api_home' project.pk %}?env={{ e.pk }}" class="btn btn-sm btn-outline-primary">Open</a>
+              <a href="{% url 'api_rmq_settings' project.pk e.pk %}" class="btn btn-sm btn-link" title="RabbitMQ"><i class="bi bi-hdd-rack"></i></a>
               <a href="{% url 'api_environment_edit' project.pk e.pk %}" class="btn btn-sm btn-link" title="Edit"><i class="bi bi-pencil"></i></a>
               <a href="{% url 'api_environment_delete' project.pk e.pk %}" class="btn btn-sm btn-link text-danger" title="Delete"><i class="bi bi-trash"></i></a>
             </td>

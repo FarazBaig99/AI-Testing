@@ -10,3 +10,5 @@ pymssql>=2.3
 playwright>=1.45
 # SQL parsing for Query Manager (operation and tables of each captured statement)
 sqlglot>=25.0
+# API Testing: RabbitMQ tracing (RMQ Consumer Actions watch the broker's trace exchange)
+pika>=1.3

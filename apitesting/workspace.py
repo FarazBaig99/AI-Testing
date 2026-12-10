@@ -18,7 +18,7 @@ from django.views.decorators.http import require_POST
 
 from projects.models import Project
 
-from . import auth, autofill, jwtgen, learn, lov, runner, scripting
+from . import auth, autofill, jwtgen, learn, lov, rmq, runner, scripting
 from .parsers import is_empty_body
 from .models import (BODY_MODES, RAW_LANGUAGES, ApiCollection, ApiEntityPool, ApiGlobals, ApiLov, ApiLovDateFormat,
                      ApiLovUsedValue, ApiParamType, ApiTestCase, AuthProfile, ProjectVariables, CollectionFolder,
@@ -491,13 +491,14 @@ def _save_request_run(item, case, env, data, spec, result, out, diag):
     resp = {k: result.get(k) for k in ('status', 'reason', 'headers', 'body', 'login', 'auth', 'truncated',
                                         'language', 'size', 'ms', 'ok', 'auth_hint')}
     try:
-        RequestRun.objects.create(
+        run = RequestRun.objects.create(
             item=item, case=case, environment=env,
             name=(item.name if item else (case.name if case else data.get('name', ''))) or 'Request',
             spec=spec, ok=bool(result.get('ok')), status_code=result.get('status'),
             reason=(result.get('reason') or '')[:200], ms=result.get('ms'), size=result.get('size'),
             response=resp, tests=out.get('tests', []), console=out.get('console', []),
             diagnosis=diag or {}, error=(result.get('error') or '')[:5000])
+        rmq.save_watch(result.get('rmq'), request_run=run)
         keep_ids = list(RequestRun.objects.filter(item=item, case=case)
                         .values_list('pk', flat=True)[:RUN_HISTORY_KEEP])
         RequestRun.objects.filter(item=item, case=case).exclude(pk__in=keep_ids).delete()

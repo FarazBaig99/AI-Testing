@@ -5,7 +5,7 @@ from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.views.decorators.http import require_POST
 
-from . import explorer, export, schema, studio
+from . import explorer, export, joins, schema, studio
 from .executor import NotReadOnly, PasswordRequired, QueryError, clear_runtime_password, set_runtime_password
 from .models import DB_TYPES, DbConnection, DbStep
 from projects.models import Project
@@ -100,7 +100,16 @@ def schema_data(request, conn_id):
             schema.refresh(c)
         except QueryError as exc:
             return _query_error(exc, c, {'tables': schema.tables_of(c)})
-    return JsonResponse({'ok': True, 'tables': schema.tables_of(c)})
+    return JsonResponse({'ok': True, 'tables': schema.tables_of(c), 'relationships': joins.relationships(c)})
+
+
+@login_required
+def join_suggestions(request, conn_id):
+    """Which tables could be joined to the ones already named in `?sql=`, and on what columns (see joins.suggest).
+    Declared foreign keys first, then naming-convention guesses for whatever the catalog does not declare."""
+    c = get_object_or_404(DbConnection, pk=conn_id)
+    referenced = schema.referenced_tables(request.GET.get('sql') or '')
+    return JsonResponse({'ok': True, 'suggestions': joins.suggest(c, referenced)})
 
 
 @login_required

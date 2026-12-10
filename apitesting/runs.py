@@ -219,8 +219,13 @@ def run_status(request, run_id):
     results = [{'id': r.pk, 'iteration': r.iteration, 'position': r.position, 'name': r.name, 'method': r.method,
                 'url': r.url, 'expected': r.expected, 'status_code': r.status_code, 'ms': r.ms, 'size': r.size,
                 'passed': r.passed, 'error': r.error, 'headers': r.response_headers, 'body': r.response_body,
-                'request': r.request_snapshot, 'tests': r.tests, 'console': r.console}
-               for r in run.results.filter(pk__gt=after)[:500]]
+                'request': r.request_snapshot, 'tests': r.tests, 'console': r.console,
+                'rmq': [{'queue': w.queue_map.name if w.queue_map else '?', 'status': w.status,
+                        'published_delta': w.published_delta, 'picked_up_delta': w.picked_up_delta,
+                        'acknowledged_delta': w.acknowledged_delta, 'failures_delta': w.failures_delta,
+                        'consumed_body': w.consumed_body, 'matched': w.matched, 'error': w.error}
+                       for w in r.rmq_watches.select_related('queue_map').all()]}
+               for r in run.results.filter(pk__gt=after).prefetch_related('rmq_watches__queue_map')[:500]]
     return JsonResponse({'status': run.status, 'status_label': run.get_status_display(), 'active': run.is_active,
                          'summary': run.summary, 'error': run.error, 'email_status': run.email_status,
                          'duration': run.duration_s, 'results': results})

@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from django.db import close_old_connections, connection
 from django.utils import timezone
 
-from . import lov, auth, learn, runner, scripting
+from . import lov, auth, learn, rmq, runner, scripting
 from .models import ApiGlobals, CollectionRequest, CollectionRun, RunResult, RunSchedule
 
 log = logging.getLogger(__name__)
@@ -216,7 +216,7 @@ def _functional_loop(run, items, iterations, cfg, summary, variables, engine, se
             passed = is_pass(result, expected) and not failed_tests and not errors
             body = result.get('body') or ''
             problems = [result.get('error', '')] + [f"{e['script']}: {e['message']}" for e in errors]
-            RunResult.objects.create(
+            run_result = RunResult.objects.create(
                 run=run, request=item, iteration=iteration, position=position, name=item.name, method=item.method,
                 url=result.get('url') or out['request'].get('url') or item.url, expected=expected_label(item),
                 status_code=result.get('status'), ms=result.get('ms'), size=result.get('size'), passed=passed,
@@ -224,6 +224,7 @@ def _functional_loop(run, items, iterations, cfg, summary, variables, engine, se
                 response_body=body[:BODY_LIMIT] + ('\n... (cut)' if len(body) > BODY_LIMIT else ''),
                 request_snapshot=_request_snapshot(out.get('request') or {}),
                 tests=tests, console=out['console'])
+            rmq.save_watch(result.get('rmq'), run_result=run_result)
             summary['tests_total'] += len(tests)
             summary['tests_passed'] += len(tests) - len(failed_tests)
             summary['done'] += 1
@@ -457,7 +458,9 @@ def _performance_sender(items):
 
     def send(spec, env, files=None):
         key = keys.get((env.pk if env else None, auth.choice_of(spec)))
-        return runner.send(spec, env, jar=jars.setdefault(key, auth.load_jar()))
+        # load runs send many requests per second: RMQ watching (one broker round-trip per call) is for
+        # functional runs and single sends, not here.
+        return runner.send(spec, env, jar=jars.setdefault(key, auth.load_jar()), rmq=False)
     return send
 
 

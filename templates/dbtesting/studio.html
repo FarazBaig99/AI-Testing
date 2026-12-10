@@ -104,7 +104,8 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
   const KEYWORDS = ['select','from','where','and','or','not','in','like','between','is','null','join','left','right','inner','outer','full','on','group by','order by','having','limit','fetch first','rows only','distinct','count','sum','min','max','avg','case','when','then','else','end','as','union','union all','exists','asc','desc','with','offset','coalesce','nvl','trim','upper','lower','substr','to_char','to_date','cast'];
   let S = {connections: [], steps: [], variables: {}, ops: []};
   let cur = null;                 // the step being edited
-  let tables = [];                // [{schema, name, columns, db}] of the selected database(s)
+  let tables = [];                // [{schema, name, columns, db, connId}] of the selected database(s)
+  let rels = [];                  // [{schema, table, column, ref_schema, ref_table, ref_column, kind, connId}]: declared FKs + naming guesses
   let lastRun = null;
 
   const $ = s => document.querySelector(s);
@@ -266,7 +267,7 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
 
   // ---------- tables (IntelliSense data) ----------
   async function loadTables(refresh) {
-    tables = []; if (!cur) return;
+    tables = []; rels = []; if (!cur) return;
     const ids = cur.connection === 'all' ? S.connections.map(c => c.id) : [cur.connection];
     for (const id of ids) {
       const c = S.connections.find(x => x.id === id); if (!c) continue;
@@ -275,7 +276,8 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
         const given = await askPassword(id, c.name, r.error);
         if (given) r = await api(URLS.schema(id, refresh));
       }
-      (r.tables || []).forEach(t => tables.push({schema: t.schema, name: t.name, columns: t.columns, db: c.name}));
+      (r.tables || []).forEach(t => tables.push({schema: t.schema, name: t.name, columns: t.columns, db: c.name, connId: id}));
+      (r.relationships || []).forEach(x => rels.push(Object.assign({connId: id}, x)));
       if (!r.ok && r.error) toast(c.name + ': ' + r.error, true);
     }
     const m = $('#tableCount'); if (m) m.textContent = tables.length + ' tables';
@@ -411,6 +413,30 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
     }
     return map;
   }
+  // ---------- join suggestions ----------
+  function qualifiedRef(t) { return t.schema && t.schema.toLowerCase() !== 'main' ? t.schema + '.' + t.name : t.name; }
+  function joinCandidates(refTables, prefix) {
+    const p = (prefix || '').toLowerCase();
+    const inQuery = new Set(refTables.map(t => t.connId + '|' + t.schema.toLowerCase() + '.' + t.name.toLowerCase()));
+    const byTable = new Map();
+    for (const t of refTables) {
+      for (const r of rels) {
+        if (r.connId !== t.connId) continue;
+        const left = r.schema.toLowerCase() === t.schema.toLowerCase() && r.table.toLowerCase() === t.name.toLowerCase();
+        const right = r.ref_schema.toLowerCase() === t.schema.toLowerCase() && r.ref_table.toLowerCase() === t.name.toLowerCase();
+        if (!left && !right) continue;
+        const other = left ? {schema: r.ref_schema, table: r.ref_table, col: r.ref_column} : {schema: r.schema, table: r.table, col: r.column};
+        const anchorCol = left ? r.column : r.ref_column;
+        if (inQuery.has(t.connId + '|' + other.schema.toLowerCase() + '.' + other.table.toLowerCase())) continue;
+        if (p && !other.table.toLowerCase().startsWith(p)) continue;
+        const key = t.connId + '|' + other.schema.toLowerCase() + '.' + other.table.toLowerCase();
+        const existing = byTable.get(key);
+        const cand = {schema: other.schema, name: other.table, kind: r.kind, anchorTable: t, anchorCol, otherCol: other.col};
+        if (!existing || (existing.kind !== 'declared' && r.kind === 'declared')) byTable.set(key, cand);
+      }
+    }
+    return [...byTable.values()].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'declared' ? -1 : 1) || a.name.localeCompare(b.name));
+  }
   function suggest(ta, ac, force) {
     const pos = ta.selectionStart, before = ta.value.slice(0, pos);
     let items = [], prefix = '', kind = '';
@@ -418,6 +444,20 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
     if (m) {
       prefix = m[1]; kind = 'var';
       items = Object.keys(S.variables).filter(k => k.toLowerCase().startsWith(prefix.toLowerCase())).map(k => ({label: k, hint: 'variable', insert: k + '}}', replace: prefix.length}));
+    } else if ((m = before.match(/\bjoin\s+([\w$#]*)$/i))) {
+      prefix = m[1];
+      const refT = Object.values(aliases(ta.value));
+      const cands = joinCandidates(refT, prefix);
+      items = cands.map(c => {
+        const anchorRef = qualifiedRef(c.anchorTable), otherRef = qualifiedRef(c);
+        return {label: otherRef, hint: (c.kind === 'declared' ? 'key' : 'guess') + ': via ' + c.anchorCol,
+                insert: otherRef + ' ON ' + anchorRef + '.' + c.anchorCol + ' = ' + otherRef + '.' + c.otherCol, replace: prefix.length};
+      });
+      if (!prefix.length && !items.length && !force) { ac.style.display = 'none'; return; }
+      const have = new Set(items.map(it => it.label.toLowerCase()));
+      const p = prefix.toLowerCase();
+      tables.filter(t => !have.has(qualifiedRef(t).toLowerCase()) && (t.name.toLowerCase().startsWith(p) || t.schema.toLowerCase().startsWith(p)))
+        .slice(0, 8).forEach(t => items.push({label: qualifiedRef(t), hint: t.db, insert: qualifiedRef(t), replace: prefix.length}));
     } else if ((m = before.match(/([A-Za-z_][\w$#]*)\.([\w$#]*)$/))) {
       const q = m[1].toLowerCase(); prefix = m[2];
       const t = aliases(ta.value)[q];

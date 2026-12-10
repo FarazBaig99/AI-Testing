@@ -11,9 +11,10 @@ from django.utils import timezone
 
 from projects.models import Project
 
+from . import rmq
 from .forms import ApiTestCaseForm, EnvironmentForm
 from .models import (BASE_URL_VAR, ApiFolder, ApiTestCase, CollectionSource, Environment, EnvironmentUrl, ImportSession,
-                     url_key)
+                     RmqConnection, RmqQueueMap, url_key)
 from .parsers import (CollectionError, fingerprint, load_document, load_from_url, parse_collection, parse_curl,
                       parse_environment)
 
@@ -197,6 +198,104 @@ def api_environment_url_delete(request, pk, env_id, url_id):
             env.save(update_fields=['base_url'])
     messages.success(request, f'URL "{row.name}" removed from {env.name}.')
     return redirect(_safe_next(request) or f'/projects/{pk}/api/environments/')
+
+
+@login_required
+def api_rmq_settings(request, pk, env_id):
+    """Connection (counters + tracing) and queue mappings for one environment's RabbitMQ watching."""
+    env = get_object_or_404(Environment, pk=env_id, project_id=pk)
+    conn, _ = RmqConnection.objects.get_or_create(environment=env)
+    back = f'/projects/{pk}/api/environments/'
+    if request.method == 'POST' and request.POST.get('action', 'save') == 'save':
+        conn.console_url = request.POST.get('console_url', '').strip()[:500]
+        conn.console_user = request.POST.get('console_user', '').strip()[:200]
+        if request.POST.get('console_password'):
+            conn.console_password = request.POST['console_password'][:255]
+        if request.POST.get('clear_console_password') == 'on':
+            conn.console_password = ''
+        conn.broker_host = request.POST.get('broker_host', '').strip()[:255]
+        conn.broker_port = _int(request.POST.get('broker_port'), 5672, 1, 65535)
+        conn.watch_user = request.POST.get('watch_user', '').strip()[:200]
+        if request.POST.get('watch_password'):
+            conn.watch_password = request.POST['watch_password'][:255]
+        if request.POST.get('clear_watch_password') == 'on':
+            conn.watch_password = ''
+        conn.use_tls = request.POST.get('use_tls') == 'on'
+        conn.vhost = request.POST.get('vhost', '/').strip()[:200] or '/'
+        conn.timeout_s = _int(request.POST.get('timeout_s'), 10, 1, 120)
+        conn.verify_cert = request.POST.get('verify_cert') == 'on'
+        conn.save()
+        messages.success(request, f'RabbitMQ connection saved for {env.name}.')
+        return redirect('api_rmq_settings', pk=pk, env_id=env_id)
+    if request.method == 'POST' and request.POST.get('action') == 'test':
+        _test_rmq_connection(request, conn)
+        return redirect('api_rmq_settings', pk=pk, env_id=env_id)
+    return render(request, 'apitesting/rmq_settings.html', {
+        'project': env.project, 'env': env, 'conn': conn, 'queues': env.rmq_queues.all(),
+        'back_url': back,
+    })
+
+
+def _int(value, default, lo, hi):
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, n))
+
+
+def _test_rmq_connection(request, conn):
+    if conn.has_counters:
+        try:
+            rmq.ping_console(conn)
+            messages.success(request, 'Counters: connected to the RabbitMQ console.')
+        except rmq.RmqError as exc:
+            messages.error(request, f'Counters: {exc}')
+    else:
+        messages.info(request, 'Counters: console address/user not filled in, nothing to test.')
+    if conn.has_tracing:
+        try:
+            watcher = rmq.TraceWatcher(conn, '__baignova_probe__').open()
+            watcher.close()
+            messages.success(request, 'Message content: connected to the broker.')
+        except Exception as exc:
+            messages.error(request, f'Message content: {exc}')
+    else:
+        messages.info(request, 'Message content: broker address/watch user not filled in, nothing to test.')
+
+
+@login_required
+@require_POST
+def api_rmq_queue_save(request, pk, env_id):
+    """Add (no id) or update (id=) a queue mapping."""
+    env = get_object_or_404(Environment, pk=env_id, project_id=pk)
+    back = f'/projects/{pk}/api/environments/{env_id}/rmq/'
+    queue_id = request.POST.get('id')
+    row = get_object_or_404(RmqQueueMap, pk=queue_id, environment=env) if queue_id else RmqQueueMap(environment=env)
+    name = request.POST.get('name', '').strip()[:200]
+    queue_name = request.POST.get('queue_name', '').strip()[:500]
+    if not name or not queue_name:
+        messages.error(request, 'Give the queue a name tests use and the queue on the broker.')
+        return redirect(back)
+    if env.rmq_queues.filter(name__iexact=name).exclude(pk=row.pk).exists():
+        messages.error(request, f'"{name}" already exists in {env.name}.')
+        return redirect(back)
+    row.name, row.queue_name = name, queue_name
+    row.failures_queue = request.POST.get('failures_queue', '').strip()[:500]
+    row.path_contains = request.POST.get('path_contains', '').strip()[:200]
+    row.note = request.POST.get('note', '').strip()[:500]
+    row.save()
+    messages.success(request, f'Queue "{name}" saved.')
+    return redirect(back)
+
+
+@login_required
+@require_POST
+def api_rmq_queue_delete(request, pk, env_id, queue_id):
+    row = get_object_or_404(RmqQueueMap, pk=queue_id, environment_id=env_id, environment__project_id=pk)
+    row.delete()
+    messages.success(request, f'Queue "{row.name}" removed.')
+    return redirect(f'/projects/{pk}/api/environments/{env_id}/rmq/')
 
 
 # ---------- import ----------

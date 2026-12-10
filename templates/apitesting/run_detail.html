@@ -117,7 +117,8 @@
       ${(r.console || []).length ? `<div class="small fw-semibold">Console</div><pre>${r.console.map(c => esc(`[${c.level}] ${c.text}`)).join('\n')}</pre>` : ''}
       ${reqBlock(r.request)}
       <div class="row g-2"><div class="col-lg-8"><div class="small fw-semibold">Response body</div><pre>${esc(pretty(r.body)) || '(empty)'}</pre></div>
-      <div class="col-lg-4"><div class="small fw-semibold">Response headers</div><pre>${(r.headers || []).map(([k, v]) => esc(`${k}: ${v}`)).join('\n') || '-'}</pre></div></div></td>`;
+      <div class="col-lg-4"><div class="small fw-semibold">Response headers</div><pre>${(r.headers || []).map(([k, v]) => esc(`${k}: ${v}`)).join('\n') || '-'}</pre></div></div>
+      ${rmqBlock(r.rmq, r.body)}</td>`;
     tr.addEventListener('click', () => detail.hidden = !detail.hidden);
     detail.addEventListener('click', ev => {
       const btn = ev.target.closest('[data-defect]'); if (!btn) return;
@@ -133,6 +134,21 @@
     $('resultRows').append(tr, detail);
   }
   function pretty(body) { try { return JSON.stringify(JSON.parse(body), null, 2); } catch (e) { return body || ''; } }
+  function rmqBlock(watches, sentBody) {   // RMQ Consumer Actions: what watching the mapped queue(s) found
+    if (!watches || !watches.length) return '';
+    const badge = {passed: 'text-bg-success', failed: 'text-bg-danger', error: 'text-bg-warning', no_message: 'text-bg-secondary'};
+    return `<hr><div class="small fw-semibold mb-1">RMQ Consumer Actions (${watches.length})</div>` + watches.map(w => `
+      <div class="border rounded p-2 mb-2">
+        <div class="d-flex align-items-center mb-1"><span class="badge text-bg-light border me-2">RABBITMQ</span>
+          <b class="me-2">${esc(w.queue)}</b>
+          <span class="badge ${badge[w.status] || 'text-bg-secondary'} ms-auto">${esc(w.status)}</span></div>
+        <div class="small text-muted mb-2">published ${w.published_delta >= 0 ? '+' : ''}${w.published_delta}, picked up ${w.picked_up_delta >= 0 ? '+' : ''}${w.picked_up_delta},
+          acknowledged ${w.acknowledged_delta >= 0 ? '+' : ''}${w.acknowledged_delta}${w.failures_delta ? `, <span class="text-danger">${w.failures_delta} reached the failures queue</span>` : ', nothing reached the failures queue'}.</div>
+        ${w.error ? `<div class="alert alert-warning small py-1 mb-2">${esc(w.error)}</div>` : ''}
+        ${w.consumed_body ? `<div class="row g-2"><div class="col-lg-6"><div class="small fw-semibold">SENT (the request BaigNova made)</div><pre>${esc(pretty(sentBody)) || '(empty)'}</pre></div>
+          <div class="col-lg-6"><div class="small fw-semibold">${w.matched ? '<span class="badge text-bg-success">matches your request</span>' : ''} CONSUMED (RabbitMQ's tracing copy; sensitive fields are masked)</div><pre>${esc(w.consumed_body)}</pre></div></div>` : ''}
+      </div>`).join('');
+  }
   function reqBlock(req) {    // the request that was actually sent, so you can see what body/headers went out
     if (!req || (!req.body && !(req.headers || []).length)) return '';
     const hdr = (req.headers || []).filter(h => h && h.key).map(h => esc(`${h.key}: ${h.value}`)).join('\n');

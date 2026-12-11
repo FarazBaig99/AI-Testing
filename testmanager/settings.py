@@ -47,6 +47,7 @@ INSTALLED_APPS = [
     'dbtesting',
     'perftesting',
     'securitytesting',
+    'autotesting',
 ]
 
 MIDDLEWARE = [

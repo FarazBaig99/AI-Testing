@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Automation Testing{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<div class="pf">
+  <div class="pf-head mb-3">
+    <h4 class="fw-bold mb-0"><i class="bi bi-cpu text-success"></i> Automation Testing</h4>
+    <small class="text-muted">How do you want to work on automation?</small>
+  </div>
+  <div class="row g-3">
+    <div class="col-md-6">
+      <div class="panel h-100">
+        <h6><i class="bi bi-mortarboard text-success"></i> AI Automation Mentor <span class="badge text-bg-success">Guided, mandatory</span></h6>
+        <p class="small text-muted">
+          Pick a project and the Mentor will teach you automation from the ground up on it — like a strict,
+          caring teacher who takes your hand and does not let go. It looks at what BaigNova already knows
+          about your project (modules, test cases, requirements on file) by itself, asks you for whatever is
+          missing, then guides you step by step. You cannot skip steps.
+        </p>
+        <a href="{% url 'automation_pick_project' %}?mode=mentor" class="btn btn-pf w-100"><i class="bi bi-mortarboard"></i> Start AI Automation Mentor</a>
+      </div>
+    </div>
+    <div class="col-md-6">
+      <div class="panel h-100">
+        <h6><i class="bi bi-lightning-charge text-primary"></i> Automation Testing by Self <span class="badge text-bg-secondary">Expert, free</span></h6>
+        <p class="small text-muted">You already know automation — pick a project and go straight to building, with AI assistance only when you ask for it.</p>
+        <a href="{% url 'automation_pick_project' %}?mode=direct" class="btn btn-outline-pf w-100"><i class="bi bi-lightning-charge"></i> Start Automation Testing by Self</a>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -37,8 +37,7 @@ MENU = [
          'planned': ['Defect log with severity and priority', 'Auto-create defect from a failed result',
                      'Retest and closure workflow']},
         {'slug': 'automation', 'label': 'Automation Testing', 'icon': 'cpu',
-         'about': 'Manage automated test suites and their run results.',
-         'planned': ['Automation suites and scripts', 'Run history and reports', 'Link to automatable test cases']},
+         'url_name': 'automation_start'},
         {'slug': 'api-testing', 'label': 'API Testing', 'icon': 'terminal', 'url_name': 'api_workspace'},
         {'slug': 'database-testing', 'label': 'Database Testing', 'icon': 'database', 'url_name': 'db_studio'},
         {'slug': 'performance', 'label': 'Performance Testing', 'icon': 'speedometer2', 'url_name': 'perf_dashboard'},
@@ -111,6 +110,8 @@ def active_slug(request):
         return 'security'
     if name and name.startswith('api_'):
         return 'api-testing'
+    if name and name.startswith('automation_'):
+        return 'automation'
     if request.path.startswith('/projects/'):
         return 'test-management'
     return None

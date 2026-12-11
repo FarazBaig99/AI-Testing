@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}AI Settings{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<div class="pf">
+  <div class="pf-head mb-3 d-flex flex-wrap align-items-center gap-3">
+    <div class="me-auto">
+      <div class="pf-eyebrow">Automation Testing</div>
+      <h4 class="fw-bold mb-0"><i class="bi bi-stars text-success"></i> AI Settings</h4>
+      <small class="text-muted">The Anthropic API key used by the AI Automation Mentor / Architect.</small>
+    </div>
+    <a href="javascript:history.back()" class="btn btn-sm btn-light border"><i class="bi bi-arrow-left"></i> Back</a>
+  </div>
+  <div class="row g-3">
+    <div class="col-lg-7">
+      <form method="post" class="panel" autocomplete="off">{% csrf_token %}
+        <h6>Anthropic API {% if settings.is_configured %}<span class="pill-pf">Configured</span>{% else %}<span class="badge text-bg-warning">Not configured</span>{% endif %}</h6>
+        <div class="row g-2">
+          <div class="col-12"><label class="form-label small fw-semibold">API key</label>
+            <input type="password" name="api_key" class="form-control form-control-sm" autocomplete="new-password"
+                   placeholder="{% if settings.api_key %}Saved ({{ settings.masked_key }}). Leave empty to keep it.{% else %}sk-ant-...{% endif %}">
+            {% if settings.api_key %}<label class="form-check small mt-1"><input type="checkbox" name="clear_api_key" class="form-check-input">Remove the saved key</label>{% endif %}</div>
+          <div class="col-12"><label class="form-label small fw-semibold">Model</label>
+            <input name="model" class="form-control form-control-sm" value="{{ settings.model }}">
+            <div class="form-text">e.g. claude-sonnet-4-5</div></div>
+        </div>
+        <div class="small text-muted mt-2"><i class="bi bi-info-circle"></i> The key is stored in BaigNova's database as plain text for now (encryption is planned). Get a key at console.anthropic.com.</div>
+        <button class="btn btn-pf mt-3"><i class="bi bi-floppy"></i> Save</button>
+      </form>
+    </div>
+    <div class="col-lg-5">
+      <form method="post" class="panel">{% csrf_token %}<input type="hidden" name="action" value="test">
+        <h6>Test connection</h6>
+        <p class="small text-muted">Save the key first, then test that it works.</p>
+        <button class="btn btn-outline-pf" {% if not settings.is_configured %}disabled{% endif %}><i class="bi bi-plug"></i> Test connection</button>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

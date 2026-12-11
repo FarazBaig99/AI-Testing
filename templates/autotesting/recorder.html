@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% block title %}Browser Recorder{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<div class="pf">
+  <div class="pf-head mb-3 d-flex flex-wrap align-items-center gap-3">
+    <div class="me-auto">
+      <div class="pf-eyebrow">{{ project.name }}</div>
+      <h4 class="fw-bold mb-0"><i class="bi bi-record-circle text-danger"></i> Browser Recorder</h4>
+      <small class="text-muted">Opens a real browser on your app; records clicks, inputs and API calls as you use it.</small>
+    </div>
+    <a href="{% url 'automation_workspace' project.pk %}" class="btn btn-sm btn-light border"><i class="bi bi-arrow-left"></i> Back</a>
+  </div>
+
+  <div class="row g-3">
+    <div class="col-lg-4">
+      <div class="panel" id="startPanel">
+        <h6>Start a recording</h6>
+        <label class="form-label small fw-semibold">Application URL</label>
+        <input id="appUrl" class="form-control form-control-sm mb-2" value="{{ default_url }}" placeholder="https://...">
+        <label class="form-check small mb-2">
+          <input type="checkbox" id="useProfile" class="form-check-input" {% if not profile_available %}disabled{% endif %}>
+          Use my own Chrome profile (logins, extensions, VPN helper)
+        </label>
+        {% if not profile_available %}<div class="small text-muted mb-2">Chrome profile not found on this server.</div>{% endif %}
+        <button id="startBtn" class="btn btn-pf w-100"><i class="bi bi-play-circle"></i> Start Recording</button>
+        <div id="startError" class="small text-danger mt-2" style="display:none;"></div>
+      </div>
+      <div class="panel mt-3" id="runningPanel" style="display:none;">
+        <h6><span class="badge text-bg-danger"><i class="bi bi-record-circle"></i> Recording</span></h6>
+        <p class="small text-muted">Use the application in the opened browser window as normal. Actions appear live on the right.</p>
+        <button id="stopBtn" class="btn btn-outline-danger w-100"><i class="bi bi-stop-circle"></i> Stop Recording</button>
+      </div>
+    </div>
+    <div class="col-lg-8">
+      <div class="panel">
+        <div class="d-flex align-items-center justify-content-between">
+          <h6 class="mb-0"><i class="bi bi-list-ul"></i> Recorded actions</h6>
+          <a id="genCodeLink" href="#" class="btn btn-sm btn-outline-pf" style="display:none;"><i class="bi bi-magic"></i> Generate Code from this Recording</a>
+        </div>
+        <div id="actionLog" style="max-height:65vh; overflow-y:auto;">
+          <p class="small text-muted" id="emptyNote">No recording yet.</p>
+          <table class="table table-sm" id="actionTable" style="display:none;">
+            <thead><tr><th>#</th><th>Time</th><th>Type</th><th>Detail</th></tr></thead>
+            <tbody id="actionBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  var projectPk = {{ project.pk }};
+  var sessionId = {{ session.pk|default:"null" }};
+  var polling = null;
+
+  function csrfToken() {
+    var m = document.cookie.match(/csrftoken=([^;]+)/);
+    return m ? m[1] : '';
+  }
+
+  function renderAction(a) {
+    var detail = '';
+    if (a.kind === 'ui') detail = (a.data.action || '') + ' → ' + (a.data.target || a.data.page || '');
+    else if (a.kind === 'api') detail = a.data.method + ' ' + a.data.url + ' (' + a.data.status + ', ' + a.data.ms + 'ms)';
+    else detail = a.data.text || '';
+    return '<tr><td>' + a.seq + '</td><td>' + a.at + '</td><td><span class="badge text-bg-' +
+      (a.kind === 'ui' ? 'primary' : a.kind === 'api' ? 'success' : 'secondary') + '">' + a.kind + '</span></td><td>' + detail + '</td></tr>';
+  }
+
+  function poll() {
+    fetch('/automation-testing/' + projectPk + '/recorder/' + sessionId + '/actions/')
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (!data.ok) return;
+        document.getElementById('emptyNote').style.display = data.actions.length ? 'none' : 'block';
+        document.getElementById('actionTable').style.display = data.actions.length ? 'table' : 'none';
+        document.getElementById('actionBody').innerHTML = data.actions.map(renderAction).join('');
+        var log = document.getElementById('actionLog'); log.scrollTop = log.scrollHeight;
+        if (data.status !== 'running' && data.status !== 'starting') {
+          clearInterval(polling);
+          document.getElementById('runningPanel').style.display = 'none';
+          document.getElementById('startPanel').style.display = 'block';
+          if (data.status === 'error') { alert('Recording stopped: ' + data.error); }
+          var hasUi = data.actions.some(function (a) {
+            return a.kind === 'ui' && ['click', 'change', 'submit'].indexOf(a.data.action) !== -1;
+          });
+          var link = document.getElementById('genCodeLink');
+          if (hasUi) {
+            link.href = '/automation-testing/' + projectPk + '/recorder/' + sessionId + '/generate/';
+            link.style.display = 'inline-block';
+          }
+        }
+      });
+  }
+
+  if (sessionId) {
+    document.getElementById('startPanel').style.display = 'none';
+    document.getElementById('runningPanel').style.display = 'block';
+    poll();
+    polling = setInterval(poll, 1000);
+  }
+
+  document.getElementById('startBtn').addEventListener('click', function () {
+    var btn = this; btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Starting...';
+    var form = new FormData();
+    form.append('app_url', document.getElementById('appUrl').value);
+    if (document.getElementById('useProfile').checked) form.append('use_profile', 'on');
+    fetch('/automation-testing/' + projectPk + '/recorder/start/', {method: 'POST', headers: {'X-CSRFToken': csrfToken()}, body: form})
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        btn.disabled = false; btn.innerHTML = '<i class="bi bi-play-circle"></i> Start Recording';
+        if (!data.ok) {
+          document.getElementById('startError').style.display = 'block';
+          document.getElementById('startError').textContent = data.error;
+          return;
+        }
+        sessionId = data.session_id;
+        document.getElementById('startError').style.display = 'none';
+        document.getElementById('startPanel').style.display = 'none';
+        document.getElementById('runningPanel').style.display = 'block';
+        poll();
+        polling = setInterval(poll, 1000);
+      });
+  });
+
+  document.getElementById('stopBtn').addEventListener('click', function () {
+    fetch('/automation-testing/' + projectPk + '/recorder/' + sessionId + '/stop/', {method: 'POST', headers: {'X-CSRFToken': csrfToken()}})
+      .then(function () { poll(); });
+  });
+})();
+</script>
+{% endblock %}

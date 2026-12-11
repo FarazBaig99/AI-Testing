@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block title %}Automation Testing{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<div class="pf">
+  <div class="pf-head mb-3 d-flex flex-wrap align-items-center gap-3">
+    <div class="me-auto">
+      <div class="pf-eyebrow">{{ project.name }} · Automation by Self</div>
+      <h4 class="fw-bold mb-0"><i class="bi bi-cpu text-success"></i> Automation Testing</h4>
+      <small class="text-muted">Application type: {{ project.project_type }}</small>
+    </div>
+    <a href="{% url 'automation_ai_settings' %}" class="btn btn-sm btn-light border"><i class="bi bi-gear"></i> AI Settings</a>
+  </div>
+
+  <div class="row g-3">
+    <div class="col-lg-7">
+      <form method="post" action="{% url 'automation_apply_stack' project.pk %}" class="panel" id="stackForm">{% csrf_token %}
+        <h6>Automation stack {% if workspace.is_stack_configured %}<span class="pill-pf">Configured</span>{% else %}<span class="badge text-bg-warning">Not set</span>{% endif %}</h6>
+        <div class="row g-2">
+          <div class="col-md-6"><label class="form-label small fw-semibold">Framework</label>
+            <input name="framework" class="form-control form-control-sm" value="{{ workspace.framework }}" placeholder="Playwright"></div>
+          <div class="col-md-6"><label class="form-label small fw-semibold">Language</label>
+            <input name="language" class="form-control form-control-sm" value="{{ workspace.language }}" placeholder="Python"></div>
+          <div class="col-md-6"><label class="form-label small fw-semibold">Test runner</label>
+            <input name="test_runner" class="form-control form-control-sm" value="{{ workspace.test_runner }}" placeholder="Pytest"></div>
+          <div class="col-md-6"><label class="form-label small fw-semibold">Architecture pattern</label>
+            <input name="architecture_pattern" class="form-control form-control-sm" value="{{ workspace.architecture_pattern }}" placeholder="Page Object Model"></div>
+          <div class="col-md-6"><label class="form-label small fw-semibold">Reporting</label>
+            <input name="reporting_tool" class="form-control form-control-sm" value="{{ workspace.reporting_tool }}" placeholder="Allure"></div>
+        </div>
+        <input type="hidden" name="reasoning" id="f_reasoning">
+        <input type="hidden" name="alternatives" id="f_alternatives">
+        <input type="hidden" name="limitations" id="f_limitations">
+        <div id="adrPreview" class="small text-muted mt-2" style="display:none; white-space:pre-wrap;"></div>
+        <div class="d-flex gap-2 mt-3">
+          <button type="button" id="askAi" class="btn btn-outline-pf"><i class="bi bi-stars"></i> Ask the AI Architect</button>
+          <button class="btn btn-pf"><i class="bi bi-floppy"></i> Save stack</button>
+        </div>
+      </form>
+      {% if workspace.is_stack_configured %}
+        <a href="{% url 'automation_architecture' project.pk %}" class="btn btn-outline-pf mt-2"><i class="bi bi-diagram-3"></i> Open Architecture Builder</a>
+      {% endif %}
+      <a href="{% url 'automation_recorder' project.pk %}" class="btn btn-outline-pf mt-2 ms-2"><i class="bi bi-record-circle"></i> Browser Recorder</a>
+      {% if workspace.is_stack_configured %}
+        <a href="{% url 'automation_execution' project.pk %}" class="btn btn-outline-pf mt-2 ms-2"><i class="bi bi-play-circle"></i> Execution Engine</a>
+        <a href="{% url 'automation_studio' project.pk %}" class="btn btn-outline-pf mt-2 ms-2"><i class="bi bi-code-slash"></i> Code Studio</a>
+      {% endif %}
+    </div>
+    <div class="col-lg-5">
+      <div class="panel">
+        <h6><i class="bi bi-journal-text"></i> Architecture Decision Records</h6>
+        {% for d in decisions %}
+          <div class="border-bottom pb-2 mb-2">
+            <div class="fw-semibold small">{{ d.title }}</div>
+            <div class="small text-muted">{{ d.reasoning }}</div>
+          </div>
+        {% empty %}
+          <p class="small text-muted">No decisions recorded yet. Ask the AI Architect, or save a stack with your own reasoning.</p>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+document.getElementById('askAi').addEventListener('click', function () {
+  var btn = this;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Thinking...';
+  fetch("{% url 'automation_recommend' project.pk %}", {
+    method: 'POST',
+    headers: {'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value},
+  }).then(function (r) { return r.json(); }).then(function (data) {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="bi bi-stars"></i> Ask the AI Architect';
+    if (!data.ok) { alert(data.message); return; }
+    var rec = data.recommendation;
+    document.querySelector('[name=framework]').value = rec.framework || '';
+    document.querySelector('[name=language]').value = rec.language || '';
+    document.querySelector('[name=test_runner]').value = rec.test_runner || '';
+    document.querySelector('[name=architecture_pattern]').value = rec.architecture_pattern || '';
+    document.querySelector('[name=reporting_tool]').value = rec.reporting_tool || '';
+    document.getElementById('f_reasoning').value = rec.reasoning || '';
+    document.getElementById('f_alternatives').value = rec.alternatives || '';
+    document.getElementById('f_limitations').value = rec.limitations || '';
+    var prev = document.getElementById('adrPreview');
+    prev.style.display = 'block';
+    prev.textContent = 'Why: ' + (rec.reasoning || '') + '\n\nAlternatives considered: ' + (rec.alternatives || '') + '\n\nLimitations: ' + (rec.limitations || '');
+  }).catch(function () {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="bi bi-stars"></i> Ask the AI Architect';
+    alert('Could not reach the AI. Check AI Settings.');
+  });
+});
+</script>
+{% endblock %}

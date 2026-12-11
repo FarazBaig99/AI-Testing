@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Select Project{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<div class="pf">
+  <div class="pf-head mb-3 d-flex align-items-center gap-3">
+    <div class="me-auto">
+      <div class="pf-eyebrow">{{ mode_label }}</div>
+      <h4 class="fw-bold mb-0"><i class="bi bi-folder2-open text-success"></i> Select Your Project</h4>
+      <small class="text-muted">Which project do you want to automate?</small>
+    </div>
+    <a href="{% url 'automation_start' %}" class="btn btn-sm btn-light border"><i class="bi bi-arrow-left"></i> Back</a>
+  </div>
+  <div class="row g-3">
+    {% for p in projects %}
+      <div class="col-md-6 col-xl-4">
+        <a href="{% url 'automation_enter' p.pk %}?mode={{ mode }}" class="panel d-block text-decoration-none text-dark h-100">
+          <div class="d-flex align-items-start">
+            <i class="bi bi-folder2-open fs-4 text-success me-3"></i>
+            <div>
+              <b>{{ p.name }}</b><br>
+              <small class="text-muted">{{ p.project_type }}{% if p.automation_workspace.mode %} · already: {{ p.automation_workspace.get_mode_display }}{% endif %}</small>
+            </div>
+            <i class="bi bi-arrow-right ms-auto"></i>
+          </div>
+        </a>
+      </div>
+    {% empty %}
+      <div class="col-12"><div class="panel text-center text-muted">No projects yet. <a href="{% url 'portfolio_create' %}">Create one in Projects</a>.</div></div>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

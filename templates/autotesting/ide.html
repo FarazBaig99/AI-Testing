@@ -1,0 +1,235 @@
+{% extends "base.html" %}
+{% block title %}Code Studio{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/theme/dracula.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/python/python.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+<style>
+  .cs-wrap { display:flex; gap:12px; height:calc(100vh - 160px); min-height:560px; }
+  .cs-chat { width:320px; flex:none; display:flex; flex-direction:column; border:1px solid var(--bs-border-color); border-radius:8px; background:#fff; }
+  .cs-chat-log { flex:1; overflow-y:auto; padding:10px; }
+  .cs-tree { width:220px; flex:none; overflow-y:auto; border:1px solid var(--bs-border-color); border-radius:8px; background:#fff; padding:8px; }
+  .cs-main { flex:1; display:flex; flex-direction:column; min-width:0; }
+  .cs-editor-head { display:flex; align-items:center; justify-content:space-between; padding:6px 10px; border:1px solid var(--bs-border-color); border-bottom:none; border-radius:8px 8px 0 0; background:#f8f9fa; }
+  .cs-editor { flex:1; border:1px solid var(--bs-border-color); min-height:0; }
+  .CodeMirror { height:100%; font-size:13px; }
+  .cs-term { height:180px; margin-top:10px; border:1px solid var(--bs-border-color); border-radius:8px; display:flex; flex-direction:column; background:#1e1e1e; color:#d4d4d4; }
+  .cs-term-head { display:flex; gap:8px; align-items:center; padding:6px 10px; border-bottom:1px solid #333; }
+  .cs-term-out { flex:1; overflow-y:auto; padding:8px 10px; font-family:monospace; font-size:12px; white-space:pre-wrap; }
+  .cs-tree a { display:block; padding:2px 4px; font-size:12px; text-decoration:none; color:#333; border-radius:4px; white-space:nowrap; }
+  .cs-tree a:hover, .cs-tree a.active { background:#e9f5ef; color:#0a7a4a; }
+  .cs-bubble { max-width:92%; padding:8px 10px; border-radius:10px; margin-bottom:10px; font-size:13px; white-space:pre-wrap; }
+  .cs-bubble.assistant { background:#f1f3f5; }
+  .cs-bubble.user { background:#0a7a4a; color:#fff; margin-left:auto; }
+  .cs-chips { display:flex; flex-wrap:wrap; gap:6px; padding:8px; border-top:1px solid var(--bs-border-color); }
+</style>
+
+<div class="pf">
+  <div class="pf-head mb-3 d-flex flex-wrap align-items-center gap-3">
+    <div class="me-auto">
+      <div class="pf-eyebrow">{{ project.name }}</div>
+      <h4 class="fw-bold mb-0"><i class="bi bi-code-slash text-success"></i> Code Studio</h4>
+    </div>
+    <a href="{% url 'automation_workspace' project.pk %}" class="btn btn-sm btn-light border"><i class="bi bi-arrow-left"></i> Back</a>
+  </div>
+
+  {% if not has_project %}
+    <div class="alert alert-warning">No project skeleton yet. Open <a href="{% url 'automation_architecture' project.pk %}">Architecture Builder</a> and generate it first.</div>
+  {% else %}
+  <div class="cs-wrap">
+    <div class="cs-chat">
+      <div class="p-2 border-bottom small fw-semibold"><i class="bi bi-stars"></i> AI Instructor</div>
+      <div class="cs-chat-log" id="chatLog">
+        {% for m in messages_log %}
+          <div class="cs-bubble {{ m.role }}">{{ m.content }}</div>
+        {% endfor %}
+      </div>
+      <div class="cs-chips">
+        <button class="btn btn-sm btn-outline-secondary chip" data-prompt="Explain this file to me, section by section.">Explain this file</button>
+        <button class="btn btn-sm btn-outline-secondary chip" data-prompt="Show me the step definitions / methods used in this file.">Show methods used</button>
+        <button class="btn btn-sm btn-outline-secondary chip" data-prompt="Write a new test scenario in the same style as this file.">Write new scenario</button>
+      </div>
+      <div class="p-2 border-top">
+        <div id="listeningRow" class="small text-danger mb-1" style="display:none;"><i class="bi bi-mic-fill"></i> Sun raha hoon... bolein</div>
+        <div class="d-flex gap-2">
+          <input id="chatInput" class="form-control form-control-sm" placeholder="Apna sawal likhein ya bolein...">
+          <button id="micBtn" class="btn btn-sm btn-outline-secondary" title="Voice input"><i class="bi bi-mic"></i></button>
+          <button id="sendBtn" class="btn btn-sm btn-pf"><i class="bi bi-send"></i></button>
+        </div>
+        <label class="form-check small mt-1"><input type="checkbox" id="speakReplies" class="form-check-input"> Speak replies aloud</label>
+      </div>
+    </div>
+
+    <div class="cs-tree" id="fileTree">
+      {% for f in files %}
+        <a href="#" data-path="{{ f }}">{{ f }}</a>
+      {% empty %}
+        <p class="small text-muted">No files.</p>
+      {% endfor %}
+    </div>
+
+    <div class="cs-main">
+      <div class="cs-editor-head">
+        <span class="small fw-semibold" id="currentFile">No file open</span>
+        <button class="btn btn-sm btn-outline-pf" id="saveBtn" disabled><i class="bi bi-floppy"></i> Save</button>
+      </div>
+      <div class="cs-editor"><textarea id="editorArea"></textarea></div>
+
+      <div class="cs-term">
+        <div class="cs-term-head">
+          <i class="bi bi-terminal"></i>
+          <select id="termCmd" class="form-select form-select-sm" style="width:220px;">
+            <option value="pytest">Run pytest</option>
+            <option value="install">Install requirements.txt</option>
+            <option value="playwright_install">Install Playwright browsers</option>
+            <option value="pip_list">List installed packages</option>
+          </select>
+          <button id="termRun" class="btn btn-sm btn-success">Run</button>
+          <input id="termPython" class="form-control form-control-sm ms-auto" style="max-width:380px;" value="{{ default_python }}">
+        </div>
+        <div class="cs-term-out" id="termOut">Pick a command and press Run.</div>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+
+<script>
+(function () {
+  var projectPk = {{ project.pk }};
+  var cm = CodeMirror.fromTextArea(document.getElementById('editorArea'), {lineNumbers: true, theme: 'dracula', mode: 'text/x-python'});
+  var currentPath = '';
+
+  function csrfToken() { var m = document.cookie.match(/csrftoken=([^;]+)/); return m ? m[1] : ''; }
+  function modeFor(path) {
+    if (path.endsWith('.py')) return 'text/x-python';
+    if (path.endsWith('.json')) return 'application/json';
+    return null;
+  }
+
+  function openFile(path) {
+    fetch('/automation-testing/' + projectPk + '/studio/file/?path=' + encodeURIComponent(path))
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (!data.ok) { alert(data.error); return; }
+        currentPath = path;
+        cm.setOption('mode', modeFor(path));
+        cm.setValue(data.content);
+        document.getElementById('currentFile').textContent = path;
+        document.getElementById('saveBtn').disabled = false;
+        document.querySelectorAll('#fileTree a').forEach(function (a) { a.classList.toggle('active', a.dataset.path === path); });
+      });
+  }
+
+  document.querySelectorAll('#fileTree a').forEach(function (a) {
+    a.addEventListener('click', function (e) { e.preventDefault(); openFile(a.dataset.path); });
+  });
+
+  if ('{{ open_path|escapejs }}') openFile('{{ open_path|escapejs }}');
+
+  document.getElementById('saveBtn').addEventListener('click', function () {
+    if (!currentPath) return;
+    var form = new FormData();
+    form.append('path', currentPath);
+    form.append('content', cm.getValue());
+    fetch('/automation-testing/' + projectPk + '/studio/file/save/', {method: 'POST', headers: {'X-CSRFToken': csrfToken()}, body: form})
+      .then(function (r) { return r.json(); })
+      .then(function (data) { if (!data.ok) alert(data.error); });
+  });
+
+  // ---- Terminal ----
+  var termPolling = null;
+  function pollTerm(runId) {
+    fetch('/automation-testing/' + projectPk + '/execution/' + runId + '/status/')
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (!data.ok) return;
+        var text = data.output || '';
+        if (data.status === 'error') text += '\n\n[error] ' + data.error;
+        if (data.status === 'completed' && (data.passed || data.failed || data.skipped)) {
+          text += '\n\n' + data.passed + ' passed, ' + data.failed + ' failed, ' + data.skipped + ' skipped';
+        }
+        document.getElementById('termOut').textContent = text || '(running...)';
+        if (data.status !== 'running') clearInterval(termPolling);
+      });
+  }
+  document.getElementById('termRun').addEventListener('click', function () {
+    var form = new FormData();
+    form.append('command', document.getElementById('termCmd').value);
+    form.append('python_path', document.getElementById('termPython').value);
+    document.getElementById('termOut').textContent = 'Starting...';
+    fetch('/automation-testing/' + projectPk + '/execution/start/', {method: 'POST', headers: {'X-CSRFToken': csrfToken()}, body: form})
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (!data.ok) { document.getElementById('termOut').textContent = '[error] ' + data.error; return; }
+        pollTerm(data.run_id);
+        termPolling = setInterval(function () { pollTerm(data.run_id); }, 1500);
+      });
+  });
+
+  // ---- Chat ----
+  var log = document.getElementById('chatLog');
+  function addBubble(role, text) {
+    var div = document.createElement('div');
+    div.className = 'cs-bubble ' + role;
+    div.textContent = text;
+    log.appendChild(div);
+    log.scrollTop = log.scrollHeight;
+  }
+  function speak(text) {
+    if (!document.getElementById('speakReplies').checked) return;
+    try {
+      var u = new SpeechSynthesisUtterance(text);
+      window.speechSynthesis.speak(u);
+    } catch (e) {}
+  }
+  function sendMessage(text) {
+    if (!text) return;
+    addBubble('user', text);
+    document.getElementById('chatInput').value = '';
+    var form = new FormData();
+    form.append('message', text);
+    form.append('file_path', currentPath);
+    form.append('file_content', cm.getValue().slice(0, 8000));
+    fetch('/automation-testing/' + projectPk + '/studio/chat/', {method: 'POST', headers: {'X-CSRFToken': csrfToken()}, body: form})
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (!data.ok) { addBubble('assistant', 'Error: ' + data.error); return; }
+        addBubble('assistant', data.reply);
+        speak(data.reply);
+      });
+  }
+  document.getElementById('sendBtn').addEventListener('click', function () { sendMessage(document.getElementById('chatInput').value.trim()); });
+  document.getElementById('chatInput').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') sendMessage(this.value.trim());
+  });
+  document.querySelectorAll('.chip').forEach(function (btn) {
+    btn.addEventListener('click', function () { sendMessage(btn.dataset.prompt); });
+  });
+
+  // ---- Voice input (Web Speech API, browser-native, no server/API cost) ----
+  var Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (Recognition) {
+    var recog = new Recognition();
+    recog.continuous = false;
+    recog.interimResults = false;
+    recog.onresult = function (e) {
+      var text = e.results[0][0].transcript;
+      document.getElementById('chatInput').value = text;
+      sendMessage(text);
+    };
+    recog.onend = function () { document.getElementById('listeningRow').style.display = 'none'; };
+    document.getElementById('micBtn').addEventListener('click', function () {
+      document.getElementById('listeningRow').style.display = 'block';
+      recog.start();
+    });
+  } else {
+    document.getElementById('micBtn').disabled = true;
+    document.getElementById('micBtn').title = 'Voice input not supported in this browser';
+  }
+})();
+</script>
+{% endblock %}

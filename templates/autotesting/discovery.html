@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Project Discovery{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<div class="pf">
+  <div class="pf-head mb-3">
+    <div class="pf-eyebrow">{{ project.name }} · AI Automation Mentor</div>
+    <h4 class="fw-bold mb-0"><i class="bi bi-search text-success"></i> Here's what I found by myself in BaigNova</h4>
+    <small class="text-muted">Before we start, let's make sure I have the full picture.</small>
+  </div>
+
+  <div class="row g-3">
+    <div class="col-lg-6">
+      <div class="panel h-100">
+        <h6><i class="bi bi-check2-circle text-success"></i> Found</h6>
+        <ul class="small">
+          <li><b>{{ summary.modules|length }}</b> module(s){% if summary.modules %}: {{ summary.modules|join:", " }}{% endif %}</li>
+          <li><b>{{ summary.test_cases_count }}</b> test case(s){% if summary.sample_test_cases %} — e.g. {{ summary.sample_test_cases|slice:":5"|join:"; " }}{% endif %}</li>
+          <li><b>{{ summary.rtm_items|length }}</b> requirement reference(s) on test cases (RTM)</li>
+        </ul>
+        {% if summary.rtm_items %}
+          <div class="small text-muted mt-2" style="max-height:180px; overflow-y:auto;">
+            {% for req, details in summary.rtm_items %}
+              <div class="border-bottom py-1"><b>{{ req }}</b>{% if details %}<br>{{ details|truncatechars:160 }}{% endif %}</div>
+            {% endfor %}
+          </div>
+        {% endif %}
+      </div>
+    </div>
+    <div class="col-lg-6">
+      <div class="panel h-100">
+        <h6><i class="bi bi-exclamation-triangle text-warning"></i> Could NOT find</h6>
+        <ul class="small text-muted">
+          {% for item in summary.not_available %}<li>{{ item }}</li>{% endfor %}
+        </ul>
+        <p class="small">Please tell me anything important about this project's business flows, user stories,
+          or requirements that BaigNova doesn't have on file yet — paste text, or describe it in your own words.</p>
+      </div>
+    </div>
+  </div>
+
+  <form method="post" class="panel mt-3">{% csrf_token %}
+    <label class="form-label small fw-semibold">Anything missing? (optional, but helps me teach you on real context)</label>
+    <textarea name="manual_notes" class="form-control" rows="6" placeholder="e.g. business flows, user stories, known edge cases, documents you have...">{{ workspace.manual_notes }}</textarea>
+    <button class="btn btn-pf mt-3"><i class="bi bi-arrow-right"></i> Continue to the Mentor</button>
+  </form>
+</div>
+{% endblock %}

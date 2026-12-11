@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Automation Testing{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<div class="pf">
+  <div class="pf-head mb-3 d-flex flex-wrap align-items-center gap-3">
+    <div class="me-auto">
+      <div class="pf-eyebrow">{{ project.name }}</div>
+      <h4 class="fw-bold mb-0"><i class="bi bi-cpu text-success"></i> Automation Testing</h4>
+      <small class="text-muted">Application type: {{ project.project_type }}</small>
+    </div>
+    <a href="{% url 'automation_ai_settings' %}" class="btn btn-sm btn-light border"><i class="bi bi-gear"></i> AI Settings</a>
+  </div>
+
+  <h6 class="mb-3">How do you want to work on automation for this project?</h6>
+  <div class="row g-3">
+    <div class="col-md-6">
+      <div class="panel h-100">
+        <h6><i class="bi bi-mortarboard text-success"></i> AI Automation Mentor <span class="badge text-bg-success">Guided, mandatory</span></h6>
+        <p class="small text-muted">
+          The AI Automation Mentor will teach you automation from the ground up on this real project —
+          like a strict, caring teacher who takes your hand and does not let go. You cannot skip steps or
+          jump straight to code. The mentor decides the sequence and only unlocks the next stage once it
+          is confident you understand.
+        </p>
+        <ul class="small text-muted">
+          <li>Best if you are new to automation, or want to go deep on a topic.</li>
+          <li>Direct access to the Code Editor / Execution tools is locked until the mentor clears you.</li>
+          <li>This commitment cannot be undone from inside a session — only the mentor can release you.</li>
+        </ul>
+        <form method="post">{% csrf_token %}<input type="hidden" name="action" value="choose_mode"><input type="hidden" name="mode" value="mentor">
+          <button class="btn btn-pf w-100"><i class="bi bi-mortarboard"></i> Start AI Automation Mentor</button>
+        </form>
+      </div>
+    </div>
+    <div class="col-md-6">
+      <div class="panel h-100">
+        <h6><i class="bi bi-lightning-charge text-primary"></i> Automation by Self <span class="badge text-bg-secondary">Expert, free</span></h6>
+        <p class="small text-muted">
+          You already know automation. Pick your framework/language yourself, or ask the AI Architect for a
+          one-shot recommendation with reasoning — then go straight to building. AI explains things only
+          when you ask.
+        </p>
+        <ul class="small text-muted">
+          <li>Best if you already automate professionally.</li>
+          <li>Full access to Framework setup, Code Editor and Execution right away.</li>
+        </ul>
+        <form method="post">{% csrf_token %}<input type="hidden" name="action" value="choose_mode"><input type="hidden" name="mode" value="direct">
+          <button class="btn btn-outline-pf w-100"><i class="bi bi-lightning-charge"></i> Start Automation by Self</button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

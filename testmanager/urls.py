@@ -14,5 +14,6 @@ urlpatterns = [
     path('database-testing/', include('dbtesting.urls')),
     path('performance/', include('perftesting.urls')),
     path('security/', include('securitytesting.urls')),
+    path('automation-testing/', include('autotesting.urls')),
     path('', RedirectView.as_view(pattern_name='dashboard', permanent=False)),
 ] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{% block title %}Execution Engine{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<div class="pf">
+  <div class="pf-head mb-3 d-flex flex-wrap align-items-center gap-3">
+    <div class="me-auto">
+      <div class="pf-eyebrow">{{ project.name }}</div>
+      <h4 class="fw-bold mb-0"><i class="bi bi-play-circle text-success"></i> Execution Engine</h4>
+      <small class="text-muted">Runs the generated project's tests with pytest.</small>
+    </div>
+    <a href="{% url 'automation_workspace' project.pk %}" class="btn btn-sm btn-light border"><i class="bi bi-arrow-left"></i> Back</a>
+  </div>
+
+  <div class="row g-3">
+    <div class="col-lg-4">
+      <div class="panel">
+        <h6>Run tests</h6>
+        <label class="form-label small fw-semibold">Python interpreter</label>
+        <input id="pythonPath" class="form-control form-control-sm mb-2" value="{{ default_python }}">
+        <div class="small text-muted mb-2">Project folder: <code>{{ project_dir }}</code></div>
+        <button id="runBtn" class="btn btn-pf w-100"><i class="bi bi-play-fill"></i> Run Tests</button>
+        <div id="runError" class="small text-danger mt-2" style="display:none;"></div>
+      </div>
+    </div>
+    <div class="col-lg-8">
+      <div class="panel" id="resultPanel" style="display:none;">
+        <h6>Latest run</h6>
+        <div class="d-flex gap-2 mb-2">
+          <span class="badge text-bg-success" id="passedBadge">0 passed</span>
+          <span class="badge text-bg-danger" id="failedBadge">0 failed</span>
+          <span class="badge text-bg-secondary" id="skippedBadge">0 skipped</span>
+          <span class="badge text-bg-warning" id="statusBadge" style="display:none;"></span>
+        </div>
+        <table class="table table-sm" id="resultTable" style="display:none;">
+          <thead><tr><th>Test</th><th>Outcome</th><th>Duration</th><th>Message</th></tr></thead>
+          <tbody id="resultBody"></tbody>
+        </table>
+        <details class="mt-2"><summary class="small">Raw output</summary><pre class="small bg-light border rounded p-2" id="rawOutput" style="white-space:pre-wrap; max-height:40vh; overflow-y:auto;"></pre></details>
+      </div>
+      <div class="panel mt-3">
+        <h6>Run history</h6>
+        <table class="table table-sm">
+          <thead><tr><th>Started</th><th>Status</th><th>Passed</th><th>Failed</th><th>Skipped</th></tr></thead>
+          <tbody id="historyBody">
+            {% for r in runs %}
+              <tr><td>{{ r.started_at|date:"H:i:s" }}</td><td>{{ r.status }}</td><td>{{ r.passed }}</td><td>{{ r.failed }}</td><td>{{ r.skipped }}</td></tr>
+            {% empty %}
+              <tr id="noRunsRow"><td colspan="5" class="text-muted small">No runs yet.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  var projectPk = {{ project.pk }};
+  var polling = null;
+
+  function csrfToken() {
+    var m = document.cookie.match(/csrftoken=([^;]+)/);
+    return m ? m[1] : '';
+  }
+
+  function renderResults(data) {
+    document.getElementById('resultPanel').style.display = 'block';
+    document.getElementById('passedBadge').textContent = data.passed + ' passed';
+    document.getElementById('failedBadge').textContent = data.failed + ' failed';
+    document.getElementById('skippedBadge').textContent = data.skipped + ' skipped';
+    var statusBadge = document.getElementById('statusBadge');
+    if (data.status === 'running') { statusBadge.style.display = 'inline-block'; statusBadge.textContent = 'Running...'; }
+    else if (data.status === 'error') { statusBadge.style.display = 'inline-block'; statusBadge.textContent = 'Error: ' + data.error; }
+    else statusBadge.style.display = 'none';
+    var table = document.getElementById('resultTable'), body = document.getElementById('resultBody');
+    table.style.display = data.results.length ? 'table' : 'none';
+    body.innerHTML = data.results.map(function (r) {
+      return '<tr><td>' + r.name + '</td><td><span class="badge text-bg-' +
+        (r.outcome === 'passed' ? 'success' : r.outcome === 'skipped' ? 'secondary' : 'danger') + '">' + r.outcome +
+        '</span></td><td>' + r.duration_ms + 'ms</td><td class="small">' + (r.message || '').slice(0, 300) + '</td></tr>';
+    }).join('');
+    document.getElementById('rawOutput').textContent = data.output || '';
+  }
+
+  function poll(runId) {
+    fetch('/automation-testing/' + projectPk + '/execution/' + runId + '/status/')
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (!data.ok) return;
+        renderResults(data);
+        if (data.status !== 'running') {
+          clearInterval(polling);
+          var noRuns = document.getElementById('noRunsRow');
+          if (noRuns) noRuns.remove();
+          document.getElementById('historyBody').insertAdjacentHTML('afterbegin',
+            '<tr><td>' + new Date().toLocaleTimeString() + '</td><td>' + data.status + '</td><td>' +
+            data.passed + '</td><td>' + data.failed + '</td><td>' + data.skipped + '</td></tr>');
+        }
+      });
+  }
+
+  document.getElementById('runBtn').addEventListener('click', function () {
+    var btn = this; btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Starting...';
+    var form = new FormData();
+    form.append('python_path', document.getElementById('pythonPath').value);
+    fetch('/automation-testing/' + projectPk + '/execution/start/', {method: 'POST', headers: {'X-CSRFToken': csrfToken()}, body: form})
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        btn.disabled = false; btn.innerHTML = '<i class="bi bi-play-fill"></i> Run Tests';
+        if (!data.ok) {
+          document.getElementById('runError').style.display = 'block';
+          document.getElementById('runError').textContent = data.error;
+          return;
+        }
+        document.getElementById('runError').style.display = 'none';
+        poll(data.run_id);
+        polling = setInterval(function () { poll(data.run_id); }, 1500);
+      });
+  });
+})();
+</script>
+{% endblock %}

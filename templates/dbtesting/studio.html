@@ -24,12 +24,16 @@
   .ac div.on,.ac div:hover{background:#ecfdf5}.ac small{color:#94a3b8}
   .tip{position:fixed;z-index:60;background:#0f172a;color:#fff;padding:5px 9px;border-radius:5px;font-size:.78rem;max-width:380px;word-break:break-all;pointer-events:none}
   .grid-wrap{max-height:340px;overflow:auto;border:1px solid #e2e8f0;border-radius:6px}
-  .grid-wrap table{font-size:.8rem;margin:0}
+  .grid-wrap table{font-size:.8rem;margin:0;border-collapse:collapse}
+  .grid-wrap th,.grid-wrap td{border:1px solid #e2e8f0}
   .grid-wrap th{position:sticky;top:0;background:#f1f5f9;white-space:nowrap}
+  .grid-wrap th.col-h{cursor:pointer}
   .grid-wrap td{white-space:nowrap;max-width:320px;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
   .grid-wrap td:hover{background:#ecfdf5}
+  .col-resizer{position:absolute;right:0;top:0;width:6px;height:100%;cursor:col-resize;user-select:none;z-index:1}
+  .col-resizer:hover,.col-resizer.on{background:#94a3b8}
   .rn{color:#94a3b8;background:#f8fafc;text-align:right}
-  .pop{position:fixed;z-index:70;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.2);padding:10px;width:270px;font-size:.82rem}
+  .pop{position:fixed;z-index:70;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.2);padding:10px;width:270px;font-size:.82rem;max-height:80vh;overflow:auto}
   .ent{display:grid;grid-template-columns:1.2fr 1.2fr 60px auto auto;gap:6px;align-items:center;margin-bottom:6px}
   .ent.chk{grid-template-columns:1.1fr 56px 1.2fr 1.2fr auto}
   .ok-b{color:#16a34a}.bad-b{color:#dc2626}
@@ -581,7 +585,7 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
       val.el.classList.toggle('d-none', mode.value !== 'value');
       fullRowLabel.classList.toggle('d-none', mode.value !== 'value');
     }
-    const pop = h('div', {class: 'pop'},
+    const pop = h('div', {class: 'pop pf'},
       h('div', {class: 'fw-semibold mb-1'}, h('i', {class: 'bi bi-search text-success'}), ' Finder'),
       h('div', {class: 'small text-muted mb-2'}, 'Searches ' + (cur.connection === 'all' ? 'every connected database' : 'this step\'s database') + '.'),
       h('div', {class: 'd-flex gap-1 mb-2'}, colBtn, valBtn),
@@ -660,6 +664,233 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
   function applyIgnoreCase(sql) {
     return sql.replace(LIKE_RE, (m, col, like, lit) => `UPPER(${col})${like}UPPER(${lit})`);
   }
+  // ---------- click-a-cell-to-filter: build the WHERE clause the result grid is asking for, then re-run ----------
+  function sqlLiteral(value) {
+    if (value === null || value === undefined) return 'NULL';
+    if (typeof value === 'number') return String(value);
+    if (typeof value === 'boolean') return value ? '1' : '0';
+    return "'" + String(value).replace(/'/g, "''") + "'";
+  }
+  const TAIL_KW = ['GROUP\\s+BY', 'HAVING', 'ORDER\\s+BY', 'LIMIT', 'OFFSET', 'FETCH\\s+FIRST', 'FETCH\\s+NEXT', 'FOR\\s+UPDATE'];
+  // Positions of `patterns` as whole words, outside string/quoted-identifier literals, comments and parentheses -
+  // good enough to find a query's own WHERE/GROUP BY/ORDER BY/etc. without being fooled by a subquery that has its own.
+  function topLevelFind(sql, patterns) {
+    const re = new RegExp("(--[^\\n]*)|(/\\*[\\s\\S]*?\\*/)|('(?:[^']|'')*')|(\"(?:[^\"]|\"\")*\")|([()])|(\\b(?:" +
+      patterns.join('|') + ')\\b)', 'gi');
+    let depth = 0, m, out = [];
+    while ((m = re.exec(sql))) {
+      if (m[1] || m[2] || m[3] || m[4]) continue;
+      if (m[5]) { depth += m[5] === '(' ? 1 : -1; continue; }
+      if (m[6] && depth === 0) out.push(m.index);
+    }
+    return out;
+  }
+  function insertFilter(sql, condition) {
+    const tails = topLevelFind(sql, TAIL_KW);
+    const semi = sql.search(/;\s*$/);
+    const tailStart = tails.length ? Math.min(...tails) : (semi >= 0 ? semi : sql.length);
+    const head = sql.slice(0, tailStart).replace(/\s+$/, ''), tail = sql.slice(tailStart).replace(/^\s+/, '');
+    const hasWhere = topLevelFind(head, ['WHERE']).length > 0;
+    const newHead = hasWhere ? `${head} AND (${condition})` : `${head}\nWHERE ${condition}`;
+    return tail ? `${newHead} ${tail}` : newHead;
+  }
+  // One level of "undo" for anything that rewrites the SQL box from a cell/column click, so a tester who
+  // applied a filter or a validation check by mistake can get back to what they had before, not just retype it.
+  let sqlHistory = [];
+  function pushHistory() {
+    sqlHistory.push($('#sql').value);
+    if (sqlHistory.length > 20) sqlHistory.shift();
+  }
+  function undoFilter() {
+    if (!sqlHistory.length) { toast('Nothing to undo.', true); return; }
+    const prev = sqlHistory.pop();
+    const ta = $('#sql');
+    ta.value = prev; cur.sql = prev;
+    ta.dispatchEvent(new Event('input'));
+    run(false);
+  }
+  function filterByCell(column, value) {
+    pushHistory();
+    const condition = value === null ? `${column} IS NULL` : `${column} = ${sqlLiteral(value)}`;
+    const ta = $('#sql');
+    ta.value = insertFilter(ta.value, condition);
+    cur.sql = ta.value;
+    ta.dispatchEvent(new Event('input'));
+    run(false);
+  }
+  // ---------- click-a-column-header: the Data Validation Rules Engine, applied straight to the result grid ----------
+  // Every rule wraps whatever is in the SQL box as a subquery rather than editing its WHERE, so it works no
+  // matter how complex the original query is (joins, GROUP BY, its own subqueries, ...) - same trick as
+  // the duplicate-finder already used. litFromText/dateLitFromText mirror dbtesting/validations.py's _lit/_date_lit.
+  function currentDbType() {
+    if (!cur || cur.connection === 'all') return null;
+    const c = S.connections.find(x => x.id === cur.connection);
+    return c ? c.type_key : null;
+  }
+  function litFromText(text) {
+    const t = String(text ?? '').trim();
+    return (t !== '' && !isNaN(Number(t))) ? t : sqlLiteral(t);
+  }
+  function dateLitFromText(text) {
+    const t = String(text || '').trim().replace(/'/g, "''");
+    if (currentDbType() === 'oracle') return `TO_DATE('${t}', '${t.includes(' ') ? 'YYYY-MM-DD HH24:MI:SS' : 'YYYY-MM-DD'}')`;
+    return `'${t}'`;
+  }
+  function splitList(text) { return String(text || '').split(',').map(s => s.trim()).filter(Boolean); }
+  const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_$#]*$/, TABLE_RE = /^[A-Za-z_][A-Za-z0-9_$#]*(\.[A-Za-z_][A-Za-z0-9_$#]*)?$/;
+  function wrapCond(base, cond) { return `SELECT * FROM (\n${base}\n) chk_src\nWHERE ${cond}`; }
+  function buildValidationSql(column, kind, v, base) {
+    if (kind === 'duplicate')
+      return [`SELECT * FROM (\n${base}\n) dup_src\nWHERE ${column} IN (\n  SELECT ${column} FROM (\n${base}\n  ) dup_chk\n  GROUP BY ${column}\n  HAVING COUNT(*) > 1\n)`, null];
+    if (kind === 'exact')
+      return String(v.value ?? '') === '' ? [null, 'Give the expected value.']
+        : [wrapCond(base, `${column} IS NULL OR ${column} <> ${litFromText(v.value)}`), null];
+    if (kind === 'range') {
+      const mn = String(v.min || '').trim(), mx = String(v.max || '').trim();
+      if (!mn && !mx) return [null, 'Give a minimum, a maximum, or both.'];
+      return [wrapCond(base, [mn && `${column} < ${litFromText(mn)}`, mx && `${column} > ${litFromText(mx)}`].filter(Boolean).join(' OR ')), null];
+    }
+    if (kind === 'numeric') {
+      const cond = {positive: `${column} <= 0`, negative: `${column} >= 0`, zero: `${column} <> 0`, nonzero: `${column} = 0`}[v.rule];
+      return cond ? [wrapCond(base, cond), null] : [null, 'Choose positive, negative, exactly zero or never zero.'];
+    }
+    if (kind === 'enum') {
+      const values = splitList(v.values);
+      return values.length ? [wrapCond(base, `${column} NOT IN (${values.map(litFromText).join(', ')})`), null] : [null, 'Give at least one allowed value.'];
+    }
+    if (kind === 'datetime') {
+      const frm = String(v.from || '').trim(), to = String(v.to || '').trim();
+      if (!frm && !to) return [null, 'Give an earliest date, a latest date, or both.'];
+      return [wrapCond(base, [frm && `${column} < ${dateLitFromText(frm)}`, to && `${column} > ${dateLitFromText(to)}`].filter(Boolean).join(' OR ')), null];
+    }
+    if (kind === 'null')
+      return [wrapCond(base, v.require === 'null' ? `${column} IS NOT NULL` : `${column} IS NULL`), null];
+    if (kind === 'format') {
+      const pattern = String(v.pattern || '').trim();
+      return pattern ? [wrapCond(base, `${column} IS NOT NULL AND ${column} NOT LIKE ${litFromText(pattern)}`), null] : [null, 'Give a LIKE pattern (use % and _ as wildcards).'];
+    }
+    if (kind === 'count') {
+      if (String(v.value ?? '') === '') return [null, 'Give the target count.'];
+      const where = String(v.where || '').trim();
+      return [`SELECT COUNT(*) AS row_count FROM (\n${base}\n) cnt_src${where ? '\nWHERE ' + where : ''}`, null];
+    }
+    if (kind === 'referential') {
+      const pt = String(v.parent_table || '').trim(), pc = String(v.parent_column || '').trim();
+      if (!pt || !pc) return [null, 'Give the parent table and column.'];
+      if (!TABLE_RE.test(pt)) return [null, `"${pt}" is not a valid table name.`];
+      if (!IDENT_RE.test(pc)) return [null, `"${pc}" is not a valid column name.`];
+      return [`SELECT * FROM (\n${base}\n) rq\nWHERE ${column} IS NOT NULL AND NOT EXISTS (\n  SELECT 1 FROM ${pt} par WHERE par.${pc} = rq.${column}\n)`, null];
+    }
+    if (kind === 'negative')
+      return [wrapCond(base, `${column} >= 0`), null];
+    if (kind === 'empty')
+      return [wrapCond(base, `${column} IS NOT NULL AND TRIM(${column}) = ''`), null];
+    return [null, 'Unknown rule type.'];
+  }
+  const COUNT_OP_LABEL = {eq: 'exactly', gte: 'at least', lte: 'at most', gt: 'more than', lt: 'less than'};
+  function applyValidation(column, kind, v) {
+    const ta = $('#sql'), base = ta.value.trim().replace(/;\s*$/, '');
+    const [sql, error] = buildValidationSql(column, kind, v, base);
+    if (error) return error;
+    pushHistory();
+    ta.value = sql; cur.sql = sql;
+    ta.dispatchEvent(new Event('input'));
+    run(false);
+    if (kind === 'count') toast('Target: row count must be ' + (COUNT_OP_LABEL[v.op] || v.op) + ' ' + v.value + ' - compare with the number below.');
+    return null;
+  }
+  const VCATS = [
+    {key: 'duplicate', label: 'Duplicate & uniqueness', icon: 'files'},
+    {key: 'exact', label: 'Exact value', icon: 'bullseye', fields: [{k: 'value', ph: 'every row must equal...'}]},
+    {key: 'range', label: 'Range (min / max)', icon: 'rulers', fields: [
+      {k: 'min', ph: 'minimum (blank = none)'}, {k: 'max', ph: 'maximum (blank = none)'}]},
+    {key: 'numeric', label: 'Numeric (+ / - / 0)', icon: 'calculator', fields: [
+      {k: 'rule', kind: 'select', options: [['positive', 'Positive'], ['negative', 'Negative'], ['zero', 'Exactly zero'], ['nonzero', 'Never zero']]}]},
+    {key: 'negative', label: 'Negative value', icon: 'dash-circle'},
+    {key: 'empty', label: 'Empty value', icon: 'slash-circle'},
+    {key: 'enum', label: 'Status / enum', icon: 'list-check', fields: [{k: 'values', ph: 'allowed values, comma separated'}]},
+    {key: 'datetime', label: 'Date & time range', icon: 'calendar3', fields: [
+      {k: 'from', ph: 'earliest (blank = none)'}, {k: 'to', ph: 'latest (blank = none)'}]},
+    {key: 'null', label: 'NULL / NOT NULL', icon: 'question-diamond', fields: [
+      {k: 'require', kind: 'select', options: [['not_null', 'Must be NOT NULL'], ['null', 'Must always be NULL']]}]},
+    {key: 'format', label: 'Format / pattern', icon: 'code-slash', fields: [{k: 'pattern', ph: 'LIKE pattern, e.g. 03%________'}]},
+    {key: 'count', label: 'Record count', icon: 'sort-numeric-down', fields: [
+      {k: 'where', ph: 'extra WHERE filter (optional)'},
+      {k: 'op', kind: 'select', options: [['eq', 'exactly'], ['gte', 'at least'], ['lte', 'at most'], ['gt', 'more than'], ['lt', 'less than']]},
+      {k: 'value', ph: 'target count'}]},
+    {key: 'referential', label: 'Referential integrity', icon: 'diagram-3', fields: [
+      {k: 'parent_table', ph: 'parent table, e.g. SCHEMA.TABLE'}, {k: 'parent_column', ph: 'parent column'}]},
+  ];
+  function columnMenu(e, column) {
+    document.querySelectorAll('.pop').forEach(p => p.remove());
+    const pop = h('div', {class: 'pop pf', style: 'left:' + Math.min(e.clientX, innerWidth - 290) + 'px;top:' + Math.max(10, Math.min(e.clientY + 8, innerHeight - 520)) + 'px'});
+    function showList() {
+      const valIn = h('input', {class: 'form-control form-control-sm', placeholder: 'value to find'});
+      const doFind = () => { if (valIn.value === '') return; pop.remove(); filterByCell(column, valIn.value); };
+      valIn.addEventListener('keydown', ev => { if (ev.key === 'Enter') doFind(); });
+      pop.replaceChildren(
+        h('div', {class: 'fw-semibold mb-2'}, column),
+        sqlHistory.length ? h('button', {class: 'btn btn-sm btn-outline-secondary w-100 mb-2', onclick: () => { pop.remove(); undoFilter(); }},
+          h('i', {class: 'bi bi-arrow-counterclockwise'}), ' Undo last filter/check') : '',
+        h('div', {class: 'small text-muted mb-1'}, 'Find a specific value:'),
+        valIn,
+        h('button', {class: 'btn btn-sm btn-pf w-100 mt-2 mb-3', onclick: doFind}, h('i', {class: 'bi bi-search'}), ' Find'),
+        h('div', {class: 'small fw-semibold text-muted mb-1 border-top pt-2'}, 'Data Validation Rules'),
+        ...VCATS.map(cat => h('button', {class: 'btn btn-sm btn-light border w-100 mb-1 text-start', onclick: ev => {
+          ev.stopPropagation();
+          if (cat.fields) showForm(cat); else { const err = applyValidation(column, cat.key, {}); if (err) toast(err, true); else pop.remove(); }
+        }}, h('i', {class: 'bi bi-' + cat.icon}), ' ' + cat.label)));
+      valIn.focus();
+    }
+    function showForm(cat) {
+      const inputs = {};
+      const fieldEls = cat.fields.map(f => {
+        let el;
+        if (f.kind === 'select') {
+          el = h('select', {class: 'form-select form-select-sm mb-2'}, f.options.map(([val, label]) => h('option', {value: val}, label)));
+          el.value = f.options[0][0];
+        } else el = h('input', {class: 'form-control form-control-sm mb-2', placeholder: f.ph});
+        inputs[f.k] = el;
+        return el;
+      });
+      const err = h('div', {class: 'small text-danger mb-2'});
+      const apply = () => {
+        const values = {}; for (const k in inputs) values[k] = inputs[k].value;
+        const e2 = applyValidation(column, cat.key, values);
+        if (e2) err.textContent = e2; else pop.remove();
+      };
+      fieldEls.forEach(el => el.tagName === 'INPUT' && el.addEventListener('keydown', ev => { if (ev.key === 'Enter') apply(); }));
+      pop.replaceChildren(
+        h('div', {class: 'fw-semibold mb-2'}, column + ' · ' + cat.label),
+        ...fieldEls, err,
+        h('div', {class: 'd-flex gap-2'},
+          h('button', {class: 'btn btn-sm btn-light border flex-fill', onclick: ev => { ev.stopPropagation(); showList(); }}, 'Back'),
+          h('button', {class: 'btn btn-sm btn-pf flex-fill', onclick: ev => { ev.stopPropagation(); apply(); }}, 'Apply')));
+      fieldEls[0] && fieldEls[0].focus();
+    }
+    showList();
+    document.body.append(pop);
+    setTimeout(() => document.addEventListener('click', function f(ev) { if (!pop.contains(ev.target)) { pop.remove(); document.removeEventListener('click', f); } }), 0);
+    e.stopPropagation();
+  }
+  // ---------- drag a column's right border to resize it, like a spreadsheet ----------
+  function makeResizable(th) {
+    const grip = h('span', {class: 'col-resizer', onclick: e => e.stopPropagation()});
+    grip.addEventListener('mousedown', e => {
+      e.preventDefault(); e.stopPropagation();
+      const startX = e.clientX, startW = th.offsetWidth;
+      grip.classList.add('on');
+      function onMove(ev) {
+        const w = Math.max(40, startW + (ev.clientX - startX));
+        th.style.width = th.style.minWidth = th.style.maxWidth = w + 'px';
+      }
+      function onUp() { grip.classList.remove('on'); document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp); }
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup', onUp);
+    });
+    th.append(grip);
+    return th;
+  }
   async function run(commit) {
     collect(); const out = $('#out');
     const ta = $('#sql'), sel = selectedSql(ta); let sql = sel || cur.sql;
@@ -730,7 +961,8 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
     out.append(h('div', {class: 'd-flex align-items-center gap-2 mb-2'}, h('span', {class: 'small text-muted'}, 'Download the whole answer:'),
       h('button', {class: 'btn btn-sm btn-light border', title: 'Opens in Excel', onclick: () => exportFile('csv')}, h('i', {class: 'bi bi-filetype-csv'}), ' CSV'),
       h('button', {class: 'btn btn-sm btn-light border', onclick: () => exportFile('json')}, h('i', {class: 'bi bi-filetype-json'}), ' JSON')));
-    const head = h('tr', {}, h('th', {class: 'rn'}, '#'), res.columns.map(c => h('th', {}, c)));
+    const head = h('tr', {}, makeResizable(h('th', {class: 'rn'}, '#')), res.columns.map(c =>
+      makeResizable(h('th', {class: 'col-h', title: 'Click for duplicate / specific-value search on ' + c, onclick: e => columnMenu(e, c)}, c))));
     const body = res.rows.map((row, ri) => h('tr', {}, h('td', {class: 'rn'}, ri + 1), row.map((v, ci) =>
       h('td', {title: 'Click for options', onclick: e => cellMenu(e, res.columns[ci], ri + 1, v)}, v === null ? h('i', {class: 'text-muted'}, 'NULL') : String(v)))));
     out.append(h('div', {class: 'grid-wrap'}, h('table', {class: 'table table-sm table-hover mb-0'}, h('thead', {}, head), h('tbody', {}, body))));
@@ -768,7 +1000,7 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
     document.querySelectorAll('.pop').forEach(p => p.remove());
     const nameIn = h('input', {class: 'form-control form-control-sm', placeholder: 'variable name', value: column.toLowerCase().replace(/[^a-z0-9_]/g, '_')});
     const looksUuid = typeof value === 'string' && UUID_RE.test(value);
-    const pop = h('div', {class: 'pop', style: 'left:' + Math.min(e.clientX, innerWidth - 290) + 'px;top:' + Math.min(e.clientY + 8, innerHeight - 190) + 'px'},
+    const pop = h('div', {class: 'pop pf', style: 'left:' + Math.min(e.clientX, innerWidth - 290) + 'px;top:' + Math.min(e.clientY + 8, innerHeight - 190) + 'px'},
       h('div', {class: 'fw-semibold mb-1'}, column + ' · row ' + row), h('div', {class: 'text-muted text-break mb-2'}, value === null ? 'NULL' : String(value).slice(0, 120)),
       h('button', {class: 'btn btn-sm btn-light border w-100 mb-2', onclick: async () => {
         const ok = await copyText(value === null ? '' : String(value));
@@ -780,6 +1012,9 @@ window.DBS = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', data: '{% url
         pop.remove();
         if (ok) toast('Copied as hex (for SQL WHERE).'); else toast('Could not copy automatically.', true);
       }}, h('i', {class: 'bi bi-code-slash'}), ' Copy as hex (for SQL WHERE)') : '',
+      h('button', {class: 'btn btn-sm btn-outline-pf w-100 mb-2', title: 'Adds this to the query\'s WHERE clause (AND, if it already has one) and runs it again', onclick: () => {
+        pop.remove(); filterByCell(column, value);
+      }}, h('i', {class: 'bi bi-funnel'}), ' Filter by this value'),
       nameIn,
       h('button', {class: 'btn btn-sm btn-pf w-100 mt-2', onclick: () => {
         const n = nameIn.value.trim(); if (!n) return;

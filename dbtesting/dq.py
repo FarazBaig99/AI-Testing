@@ -32,6 +32,13 @@ def next_run(rule, now=None):
     return None
 
 
+def _num(v):
+    try:
+        return float(str(v).replace(',', ''))
+    except (TypeError, ValueError):
+        return None
+
+
 def evaluate(rule, result):
     """(status, violations) for an answer."""
     rows = result['rows']
@@ -43,6 +50,14 @@ def evaluate(rule, result):
         except (TypeError, ValueError):
             return 'error', 0
         return ('pass', 0) if value == 0 else ('fail', int(abs(value)))
+    if rule.expect == 'count':
+        actual = _num(rows[0][0]) if rows and rows[0] else 0
+        target = _num((rule.params or {}).get('value'))
+        if actual is None or target is None:
+            return 'error', 0
+        ok = {'eq': actual == target, 'gt': actual > target, 'gte': actual >= target,
+              'lt': actual < target, 'lte': actual <= target}.get((rule.params or {}).get('op', 'eq'), False)
+        return ('pass', 0) if ok else ('fail', int(abs(actual - target)))
     return ('pass', 0) if not rows else ('fail', len(rows))
 
 

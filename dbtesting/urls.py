@@ -26,6 +26,7 @@ urlpatterns = [
     path('quality/', views_quality.quality_home, name='db_quality'),
     path('quality/data/', views_quality.quality_data, name='db_quality_data'),
     path('quality/save/', views_quality.quality_save, name='db_quality_save'),
+    path('quality/preview/', views_quality.quality_preview, name='db_quality_preview'),
     path('quality/<int:rule_id>/run/', views_quality.quality_run, name='db_quality_run'),
     path('quality/<int:rule_id>/delete/', views_quality.quality_delete, name='db_quality_delete'),
     path('finder/', views_finder.finder_home, name='db_finder'),

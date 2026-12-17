@@ -10,11 +10,13 @@ from django.views.decorators.http import require_POST
 from apitesting.mail import split_emails
 from projects.models import Project
 
-from . import brain, dq
+from . import brain, dq, validations
 from .guard import NotReadOnly, check_readonly
 from .models import DbConnection, DqRule, DqRun
 from .views import _pick_project
 from .views_studio import _body
+
+MAX_PARAM_VALUES = 50
 
 
 def run_json(run, rule=None, with_sample=True):
@@ -26,9 +28,18 @@ def run_json(run, rule=None, with_sample=True):
     return d
 
 
+def clean_params(data):
+    out = {}
+    for k, v in (data.items() if isinstance(data, dict) else []):
+        key = str(k)[:40]
+        out[key] = [str(x)[:300] for x in v][:MAX_PARAM_VALUES] if isinstance(v, list) else str(v)[:2000]
+    return out
+
+
 def rule_json(r):
     last = r.runs.first()
     return {'id': r.pk, 'name': r.name, 'description': r.description, 'sql': r.sql, 'connection': r.connection_id,
+            'kind': r.kind, 'params': r.params,
             'database': r.connection.name, 'expect': r.expect, 'severity': r.severity, 'schedule': r.schedule,
             'run_at': r.run_at.strftime('%H:%M'), 'enabled': r.enabled, 'notify_emails': r.notify_emails,
             'last_status': r.last_status, 'last_violations': r.last_violations,
@@ -58,7 +69,22 @@ def quality_data(request):
         'expect': [{'key': k, 'label': v} for k, v in DqRule.EXPECT],
         'severity': [{'key': k, 'label': v} for k, v in DqRule.SEVERITY],
         'schedule': [{'key': k, 'label': v} for k, v in DqRule.SCHEDULE],
+        'categories': validations.CATEGORIES,
     })
+
+
+@login_required
+@require_POST
+def quality_preview(request):
+    """{ok, sql, error} - the SQL a declarative rule type would run, for a live read-only preview as the tester
+    fills in its fields. Never runs anything; building the SQL text is all this does."""
+    data = _body(request)
+    conn = DbConnection.objects.filter(pk=data.get('connection') or 0).first()
+    kind = str(data.get('kind') or '')
+    if conn is None or kind not in validations.CATEGORY_KEYS:
+        return JsonResponse({'ok': False, 'error': ''})
+    sql, error = validations.build_sql(conn.db_type, kind, clean_params(data.get('params')))
+    return JsonResponse({'ok': sql is not None, 'sql': sql or '', 'error': error or ''})
 
 
 @login_required
@@ -68,9 +94,21 @@ def quality_save(request):
     project = get_object_or_404(Project, pk=data.get('project') or 0)
     conn = DbConnection.objects.filter(pk=data.get('connection') or 0, project=project).first()
     name = str(data.get('name', '')).strip()[:200]
-    sql = str(data.get('sql', '')).strip()
-    if conn is None or not name or not sql:
-        return JsonResponse({'ok': False, 'error': 'Give the rule a name, a database and a query.'}, status=400)
+    if conn is None or not name:
+        return JsonResponse({'ok': False, 'error': 'Give the rule a name and a database.'}, status=400)
+    kind = str(data.get('kind') or 'sql')
+    params = {}
+    if kind == 'sql':
+        sql = str(data.get('sql', '')).strip()
+        if not sql:
+            return JsonResponse({'ok': False, 'error': 'Write the query that finds bad data.'}, status=400)
+    elif kind in validations.CATEGORY_KEYS:
+        params = clean_params(data.get('params'))
+        sql, error = validations.build_sql(conn.db_type, kind, params)
+        if error:
+            return JsonResponse({'ok': False, 'error': error}, status=400)
+    else:
+        return JsonResponse({'ok': False, 'error': 'Unknown rule type.'}, status=400)
     try:
         check_readonly(sql)
     except NotReadOnly as exc:
@@ -83,10 +121,11 @@ def quality_save(request):
         return JsonResponse({'ok': False, 'error': f'A rule named "{name}" already exists.'}, status=400)
     created = rule is None
     rule = rule or DqRule(project=project, created_by=request.user)
-    rule.connection, rule.name, rule.sql = conn, name, sql
+    rule.connection, rule.name, rule.sql, rule.kind, rule.params = conn, name, sql, kind, params
     rule.description = str(data.get('description', ''))[:2000]
     pick = lambda value, choices, default: value if value in dict(choices) else default
-    rule.expect = pick(data.get('expect'), DqRule.EXPECT, 'no_rows')
+    rule.expect = 'count' if kind == 'count' else ('no_rows' if kind != 'sql' else
+                 pick(data.get('expect'), DqRule.EXPECT, 'no_rows'))
     rule.severity = pick(data.get('severity'), DqRule.SEVERITY, 'medium')
     rule.schedule = pick(data.get('schedule'), DqRule.SCHEDULE, 'daily')
     try:

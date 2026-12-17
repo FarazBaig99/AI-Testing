@@ -57,14 +57,17 @@
 {% if project %}
 <script>
 window.DQ = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', openNew: {{ request.GET.new|yesno:"true,false" }},
-  data: '{% url "db_quality_data" %}?project={{ project.pk }}', save: '{% url "db_quality_save" %}'};
+  data: '{% url "db_quality_data" %}?project={{ project.pk }}', save: '{% url "db_quality_save" %}',
+  preview: '{% url "db_quality_preview" %}', schema: '/database-testing/studio/schema/'};
 </script>
 {% verbatim %}
 <script>
 (function () {
   const PROJECT = DQ.project;
-  let S = {rules: [], connections: [], suggestions: [], profile: {}, expect: [], severity: [], schedule: []};
+  let S = {rules: [], connections: [], suggestions: [], profile: {}, expect: [], severity: [], schedule: [], categories: []};
   let cur = null;                       // rule shown: an object (saved or a draft with id null)
+  const schemaCache = {};               // connection id -> [{schema, name, columns: [[name, dtype]]}]
+  let previewTimer = null;
   const $ = s => document.querySelector(s);
   function h(tag, attrs, ...kids) {
     const e = document.createElement(tag);
@@ -84,7 +87,48 @@ window.DQ = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', openNew: {{ re
 
   function blank(extra) {
     return Object.assign({id: null, name: '', description: '', sql: '', connection: S.connections[0] && S.connections[0].id, expect: 'no_rows',
-      severity: 'medium', schedule: 'daily', run_at: '06:00', enabled: true, notify_emails: '', source_key: '', last: null, explain: [], history: []}, extra || {});
+      kind: 'sql', params: {}, severity: 'medium', schedule: 'daily', run_at: '06:00', enabled: true, notify_emails: '', source_key: '', last: null, explain: [], history: []}, extra || {});
+  }
+  async function ensureSchema(connId) {
+    if (!connId || connId in schemaCache) return schemaCache[connId] || [];
+    const r = await api(DQ.schema + connId + '/');
+    schemaCache[connId] = (r && r.ok) ? r.tables : [];
+    return schemaCache[connId];
+  }
+  function schedulePreview() {
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(doPreview, 350);
+  }
+  async function doPreview() {
+    if (!cur || (cur.kind || 'sql') === 'sql') return;
+    const box = $('#dqPreview'), err = $('#dqPreviewErr');
+    if (!box) return;
+    const r = await api(DQ.preview, {connection: cur.connection, kind: cur.kind, params: cur.params});
+    cur.sql = box.value = r.sql || '';
+    if (err) { err.textContent = r.error || ''; err.style.display = r.error ? '' : 'none'; }
+  }
+  function fieldEl(r, field, tables) {
+    const val = (r.params || {})[field.key] ?? '';
+    const set = v => { r.params[field.key] = v; schedulePreview(); };
+    if (field.kind === 'select') {
+      const opts = field.options || [];
+      const s = h('select', {class: 'form-select form-select-sm', onchange: e => set(e.target.value)}, opts.map(([v, l]) => h('option', {value: v}, l)));
+      s.value = val || (opts[0] ? opts[0][0] : ''); if (r.params[field.key] !== s.value) set(s.value);
+      return s;
+    }
+    if (field.kind === 'table') {
+      return h('input', {class: 'form-control form-control-sm', list: 'dqTables', value: val, placeholder: 'SCHEMA.TABLE',
+        oninput: e => set(e.target.value), onchange: () => renderMain()});
+    }
+    if (field.kind === 'column') {
+      const tableVal = ((r.params || {})[field.table_ref] || '').toLowerCase();
+      const t = tables.find(t => (t.schema ? t.schema + '.' + t.name : t.name).toLowerCase() === tableVal || t.name.toLowerCase() === tableVal);
+      const dlId = 'dqCols_' + field.key;
+      return h('div', {}, h('input', {class: 'form-control form-control-sm', list: dlId, value: val, placeholder: field.label, oninput: e => set(e.target.value)}),
+        h('datalist', {id: dlId}, (t ? t.columns : []).map(c => h('option', {value: c[0]}))));
+    }
+    return h('input', {type: field.kind === 'number' ? 'number' : 'text', class: 'form-control form-control-sm', value: val,
+      placeholder: field.placeholder || '', oninput: e => set(e.target.value)});
   }
   function renderList() {
     const box = $('#ruleList'); box.innerHTML = '';
@@ -123,17 +167,39 @@ window.DQ = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', openNew: {{ re
   function editor(r) {
     const f = (label, el, col) => h('div', {class: col || 'col-md-6'}, h('label', {class: 'form-label small fw-semibold'}, label), el);
     const inp = (k, ph) => h('input', {class: 'form-control form-control-sm', value: r[k] || '', placeholder: ph || '', oninput: e => { r[k] = e.target.value; }});
-    const sel = (k, opts) => { const s = h('select', {class: 'form-select form-select-sm', onchange: e => { r[k] = k === 'connection' ? +e.target.value : e.target.value; if (k === 'schedule') renderMain(); }},
+    const sel = (k, opts) => { const s = h('select', {class: 'form-select form-select-sm', onchange: e => { r[k] = k === 'connection' ? +e.target.value : e.target.value; if (k === 'schedule' || k === 'connection') renderMain(); }},
       opts.map(o => h('option', {value: o.key ?? o.id}, o.label ?? o.name))); s.value = r[k]; return s; };
-    const sql = h('textarea', {class: 'form-control sql', rows: 5, spellcheck: 'false', placeholder: 'SELECT * FROM SCHEMA.PAYMENTS WHERE AMOUNT < 0', oninput: e => { r.sql = e.target.value; }}); sql.value = r.sql;
     const time = h('input', {type: 'time', class: 'form-control form-control-sm', value: r.run_at, oninput: e => { r.run_at = e.target.value; }});
+
+    const kindOptions = [{key: 'sql', label: 'Custom SQL (write it yourself)'}, ...S.categories.map(c => ({key: c.key, label: c.label}))];
+    const kindSel = h('select', {class: 'form-select form-select-sm', onchange: e => { r.kind = e.target.value; r.params = {}; r.sql = ''; renderMain(); }},
+      kindOptions.map(o => h('option', {value: o.key}, o.label)));
+    kindSel.value = r.kind || 'sql';
+
+    let bodyFields, tableList = '';
+    if ((r.kind || 'sql') === 'sql') {
+      const sql = h('textarea', {class: 'form-control sql', rows: 5, spellcheck: 'false', placeholder: 'SELECT * FROM SCHEMA.PAYMENTS WHERE AMOUNT < 0', oninput: e => { r.sql = e.target.value; }}); sql.value = r.sql;
+      bodyFields = [f('Query that finds bad data *', sql, 'col-12'), f('Healthy answer', sel('expect', S.expect), 'col-md-6')];
+    } else {
+      const category = S.categories.find(c => c.key === r.kind) || {fields: []};
+      if (!(r.connection in schemaCache)) ensureSchema(r.connection).then(() => renderMain());
+      const tables = schemaCache[r.connection] || [];
+      tableList = h('datalist', {id: 'dqTables'}, tables.map(t => h('option', {value: t.schema ? t.schema + '.' + t.name : t.name})));
+      const fieldEls = category.fields.map(fl => f(fl.label + (fl.required === false ? '' : ' *'), fieldEl(r, fl, tables), 'col-md-' + (fl.col || 6)));
+      const preview = h('textarea', {class: 'form-control sql', id: 'dqPreview', rows: 3, readonly: true,
+        placeholder: 'Fill in the fields above - the query that will run appears here.'}); preview.value = r.sql || '';
+      const err = h('div', {id: 'dqPreviewErr', class: 'small text-danger mt-1', style: r.sql ? 'display:none' : ''});
+      bodyFields = [...fieldEls, f('Query that will run (generated, read-only)', h('div', {}, preview, err), 'col-12')];
+      setTimeout(schedulePreview, 0);
+    }
+
     return h('div', {class: 'panel mb-3'},
       h('div', {class: 'row g-2'},
         f('Rule name *', inp('name', 'Amount must not be negative'), 'col-md-6'),
         f('Database *', sel('connection', S.connections), 'col-md-3'),
         f('Severity', sel('severity', S.severity), 'col-md-3'),
-        f('Query that finds bad data *', sql, 'col-12'),
-        f('Healthy answer', sel('expect', S.expect), 'col-md-6'),
+        f('Rule type', kindSel, 'col-md-6'),
+        ...bodyFields,
         f('Run', sel('schedule', S.schedule), 'col-md-3'),
         r.schedule === 'daily' ? f('At', time, 'col-md-3') : h('div', {class: 'col-md-3'}),
         f('E-mail when it fails (comma separated)', inp('notify_emails', 'qa-team@company.com'), 'col-md-8'),
@@ -142,6 +208,7 @@ window.DQ = {project: {{ project.pk }}, csrf: '{{ csrf_token }}', openNew: {{ re
         h('button', {class: 'btn btn-pf btn-sm', onclick: save}, h('i', {class: 'bi bi-floppy'}), ' Save rule'),
         r.id ? h('button', {class: 'btn btn-outline-pf btn-sm', onclick: runNow}, h('i', {class: 'bi bi-play'}), ' Run now') : '',
         r.id ? h('button', {class: 'btn btn-light border btn-sm text-danger ms-auto', onclick: remove}, h('i', {class: 'bi bi-trash'}), ' Delete') : ''),
+      tableList,
       r.next_run_at ? h('div', {class: 'small text-muted mt-2'}, 'Next run: ' + r.next_run_at) : '');
   }
   function results(r) {

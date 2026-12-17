@@ -118,7 +118,8 @@ class DqRule(models.Model):
     healthy answer looks like. It runs on a schedule and every run is kept in DqRun."""
     EXPECT = [('no_rows', 'Returns no rows (every row found is a violation)'),
               ('has_rows', 'Returns at least one row (no data = violation)'),
-              ('zero', 'First value is 0 (a violation count)')]
+              ('zero', 'First value is 0 (a violation count)'),
+              ('count', 'Row count compares to a target (see the rule\'s own fields)')]
     SEVERITY = [('low', 'Low'), ('medium', 'Medium'), ('high', 'High'), ('critical', 'Critical')]
     SCHEDULE = [('manual', 'Manual only'), ('hourly', 'Every hour'), ('daily', 'Every day')]
 
@@ -127,6 +128,8 @@ class DqRule(models.Model):
     name = models.CharField(max_length=200)
     description = models.TextField(blank=True)
     sql = models.TextField()
+    kind = models.CharField(max_length=12, default='sql')      # 'sql' or one of validations.CATEGORIES's keys
+    params = models.JSONField(default=dict, blank=True)         # the rule type's own fields, for 'kind' != 'sql'
     expect = models.CharField(max_length=10, choices=EXPECT, default='no_rows')
     severity = models.CharField(max_length=10, choices=SEVERITY, default='medium')
     schedule = models.CharField(max_length=10, choices=SCHEDULE, default='daily')

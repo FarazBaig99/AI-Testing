@@ -19,8 +19,9 @@ def project_dir(workspace):
     return BASE_DIR / f'{workspace.project.pk}-{_slug(workspace.project.name)}'
 
 
-def _base_url(project):
-    env = project.api_environments.first() if hasattr(project, 'api_environments') else None
+def _base_url(workspace):
+    project = workspace.project
+    env = workspace.environment or (project.api_environments.first() if hasattr(project, 'api_environments') else None)
     return (env.base_url if env else '') or 'https://example.com'
 
 
@@ -32,7 +33,7 @@ def generate_files(workspace):
     """Returns {relative_path: file_content} for the workspace's chosen stack."""
     project = workspace.project
     slug = _slug(project.name)
-    base_url = _base_url(project)
+    base_url = _base_url(workspace)
 
     files = {
         'requirements.txt': _requirements(workspace),

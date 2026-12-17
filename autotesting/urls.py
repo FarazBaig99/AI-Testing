@@ -8,6 +8,9 @@ urlpatterns = [
     path('ai-settings/', views.ai_settings, name='automation_ai_settings'),
     path('<int:pk>/', views.workspace, name='automation_workspace'),
     path('<int:pk>/enter/', views.automation_enter, name='automation_enter'),
+    path('<int:pk>/project-type/', views.automation_project_type, name='automation_project_type'),
+    path('<int:pk>/app-config/', views.automation_app_config, name='automation_app_config'),
+    path('<int:pk>/environment/', views.automation_environment, name='automation_environment'),
     path('<int:pk>/app-types/', views.automation_app_types, name='automation_app_types'),
     path('<int:pk>/discovery/', views.automation_discovery, name='automation_discovery'),
     path('<int:pk>/mentor/', views.mentor, name='automation_mentor'),
@@ -26,4 +29,18 @@ urlpatterns = [
     path('<int:pk>/studio/file/', views.ide_file, name='automation_studio_file'),
     path('<int:pk>/studio/file/save/', views.ide_file_save, name='automation_studio_file_save'),
     path('<int:pk>/studio/chat/', views.ide_chat, name='automation_studio_chat'),
+
+    # Automation Testing by Self — Object Repository (PSW UI Test Studio architecture)
+    path('<int:pk>/repository/', views.repo_home, name='automation_repository'),
+    path('<int:pk>/repository/scan/', views.repo_scan_start, name='automation_repo_scan_start'),
+    path('<int:pk>/repository/scan/<int:session_id>/status/', views.repo_scan_status, name='automation_repo_scan_status'),
+    path('<int:pk>/repository/scan/<int:session_id>/save/', views.repo_scan_save, name='automation_repo_scan_save'),
+    path('<int:pk>/repository/elements/<int:element_id>/delete/', views.repo_element_delete, name='automation_repo_element_delete'),
+    path('<int:pk>/repository/elements/<int:element_id>/rename/', views.repo_element_rename, name='automation_repo_element_rename'),
+    path('<int:pk>/repository/testcases/new/', views.repo_testcase_create, name='automation_repo_testcase_create'),
+    path('<int:pk>/repository/testcases/<int:tc_id>/', views.repo_builder, name='automation_repo_builder'),
+    path('<int:pk>/repository/testcases/<int:tc_id>/steps/add/', views.repo_step_add, name='automation_repo_step_add'),
+    path('<int:pk>/repository/testcases/<int:tc_id>/steps/<int:step_id>/delete/', views.repo_step_delete, name='automation_repo_step_delete'),
+    path('<int:pk>/repository/testcases/<int:tc_id>/run/', views.repo_run_start, name='automation_repo_run_start'),
+    path('<int:pk>/repository/testcases/<int:tc_id>/run/<int:run_id>/status/', views.repo_run_status, name='automation_repo_run_status'),
 ]

@@ -14,3 +14,5 @@ sqlglot>=25.0
 pika>=1.3
 # Automation Testing: AI Automation Mentor (LLM-backed tutor/architect)
 anthropic>=0.40
+# Automation Testing by Self: encrypts AppConfig secret fields (passwords/tokens/API keys)
+cryptography>=42.0

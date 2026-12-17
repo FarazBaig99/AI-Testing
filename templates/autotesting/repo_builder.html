@@ -1,0 +1,182 @@
+{% extends "base.html" %}
+{% block title %}{{ testcase.name }}{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<style>
+  .orx { --g:#0e7a5a; --g2:#e6f4ee; --gd:#0a5c43; --bd:#e3e7ea; --red:#c0392b; --red2:#fbeceb; --amb:#8a5a00; --amb2:#fdf3df; }
+  .orx .lbl { font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:#8a93a6; font-weight:700; margin-bottom:8px; }
+  .orx .card { background:#fff; border:1px solid var(--bd); border-radius:12px; padding:16px; }
+  .orx .btn-p2 { background:linear-gradient(135deg,var(--g),var(--gd)); color:#fff; border:none; }
+  .orx .btn-p2:hover { color:#fff; opacity:.9; }
+  .orx .btn-p2:disabled { opacity:.5; }
+  .orx .chip { display:inline-flex; align-items:center; gap:4px; padding:3px 11px; border-radius:999px; font-size:11px; font-weight:700; background:#eef0f3; color:#5b6472; border:none; }
+  .orx .chip.g { background:var(--g2); color:var(--g); }
+  .orx .chip.r { background:var(--red2); color:var(--red); }
+  .orx .chip.a { background:var(--amb2); color:var(--amb); }
+  .orx table.ortable th { font-size:11px; text-transform:uppercase; color:#8a93a6; font-weight:700; border-bottom:1px solid var(--bd); padding-bottom:8px; }
+  .orx table.ortable td { vertical-align:top; padding:10px 8px; border-bottom:1px solid #f0f2f4; }
+</style>
+<div class="pf orx">
+  <div class="pf-head mb-3 d-flex flex-wrap align-items-center gap-3">
+    <div class="me-auto">
+      <div class="pf-eyebrow">{{ project.name }} · Object Repository</div>
+      <h4 class="fw-bold mb-0"><i class="bi bi-list-task text-success"></i> {{ testcase.name }}</h4>
+      <small class="text-muted">Steps reference saved elements by name — no code, no CSS selectors to write.</small>
+    </div>
+    <a href="{% url 'automation_repository' project.pk %}" class="btn btn-sm btn-light border"><i class="bi bi-arrow-left"></i> Back</a>
+  </div>
+
+  <div class="row g-3">
+    <div class="col-lg-5">
+      <div class="card">
+        <div class="lbl">Add a step</div>
+        <form method="post" action="{% url 'automation_repo_step_add' project.pk testcase.pk %}" id="stepForm">
+          {% csrf_token %}
+          <label class="form-label small fw-semibold">Action</label>
+          <select name="action" id="actionSelect" class="form-select form-select-sm mb-2">
+            {% for value, label in actions %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+          </select>
+
+          <div id="gotoField" class="mb-2">
+            <label class="form-label small fw-semibold">Page</label>
+            <select name="page_id" class="form-select form-select-sm">
+              {% for p in pages %}<option value="{{ p.pk }}">{{ p.name }}</option>{% endfor %}
+            </select>
+          </div>
+
+          <div id="elementField" class="mb-2" style="display:none;">
+            <label class="form-label small fw-semibold">Element</label>
+            <select name="element_id" class="form-select form-select-sm">
+              <option value="">— choose —</option>
+              {% for p in pages %}
+                <optgroup label="{{ p.name }}">
+                  {% for el in p.elements.all %}<option value="{{ el.pk }}">{{ el.name }}</option>{% endfor %}
+                </optgroup>
+              {% endfor %}
+            </select>
+          </div>
+
+          <div id="valueField" class="mb-2" style="display:none;">
+            <label class="form-label small fw-semibold">Value</label>
+            <input name="value" class="form-control form-control-sm" placeholder="Text to type / option / expected text">
+          </div>
+
+          <button class="btn btn-p2 w-100"><i class="bi bi-plus-lg"></i> Add step</button>
+        </form>
+      </div>
+
+      <div class="card mt-3">
+        <div class="lbl">Run</div>
+        <button id="runBtn" class="btn btn-p2 w-100" {% if not steps %}disabled{% endif %}><i class="bi bi-play-fill"></i> Run this test case</button>
+        <div id="runError" class="small text-danger mt-2" style="display:none;"></div>
+        <div id="runPanel" class="mt-2" style="display:none;">
+          <span class="chip" id="runStatus"></span>
+          <table class="table ortable mt-2" id="runTable" style="display:none;">
+            <thead><tr><th>#</th><th>Step</th><th>Status</th><th>Locator used</th></tr></thead>
+            <tbody id="runBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-lg-7">
+      <div class="card">
+        <div class="lbl">Steps</div>
+        <table class="table ortable">
+          <thead><tr><th>#</th><th>Step</th><th></th></tr></thead>
+          <tbody>
+            {% for s in steps %}
+              <tr>
+                <td>{{ s.order }}</td>
+                <td>{{ s.describe }}</td>
+                <td class="text-end">
+                  <form method="post" action="{% url 'automation_repo_step_delete' project.pk testcase.pk s.pk %}">
+                    {% csrf_token %}
+                    <button class="btn btn-sm btn-outline-danger border-0"><i class="bi bi-trash"></i></button>
+                  </form>
+                </td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="3" class="text-muted small">No steps yet — add one on the left (start with "Go to page").</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card mt-3">
+        <div class="lbl">Run history</div>
+        <table class="table ortable">
+          <thead><tr><th>Started</th><th>Status</th></tr></thead>
+          <tbody>
+            {% for r in runs %}<tr><td>{{ r.started_at|date:"H:i:s" }}</td><td>{{ r.status }}</td></tr>
+            {% empty %}<tr><td colspan="2" class="text-muted small">No runs yet.</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  var projectPk = {{ project.pk }};
+  var tcId = {{ testcase.pk }};
+  var polling = null;
+
+  function csrfToken() {
+    var m = document.cookie.match(/csrftoken=([^;]+)/);
+    return m ? m[1] : '';
+  }
+
+  var needsValue = {fill: true, select: true, assert_text: true};
+  function syncFields() {
+    var action = document.getElementById('actionSelect').value;
+    document.getElementById('gotoField').style.display = action === 'goto' ? 'block' : 'none';
+    document.getElementById('elementField').style.display = action === 'goto' ? 'none' : 'block';
+    document.getElementById('valueField').style.display = needsValue[action] ? 'block' : 'none';
+  }
+  document.getElementById('actionSelect').addEventListener('change', syncFields);
+  syncFields();
+
+  function renderRun(data) {
+    document.getElementById('runPanel').style.display = 'block';
+    var statusBadge = document.getElementById('runStatus');
+    statusBadge.textContent = data.status === 'running' ? 'Running...' : (data.status === 'error' ? 'Error: ' + data.error : 'Completed');
+    statusBadge.className = 'chip ' + (data.status === 'running' ? '' : data.status === 'error' ? 'r' : 'g');
+    var table = document.getElementById('runTable'), body = document.getElementById('runBody');
+    table.style.display = data.results.length ? 'table' : 'none';
+    body.innerHTML = data.results.map(function (r) {
+      return '<tr><td>' + r.order + '</td><td>' + r.description + (r.error ? '<br><span class="small text-danger">' + r.error + '</span>' : '') +
+        '</td><td><span class="chip ' + (r.status === 'pass' ? 'g' : 'r') + '">' + r.status + '</span></td>' +
+        '<td class="small text-muted">' + (r.locator_used || '') + (r.fallback_used ? ' <span class="chip a">fallback</span>' : '') + '</td></tr>';
+    }).join('');
+  }
+
+  function poll(runId) {
+    fetch('/automation-testing/' + projectPk + '/repository/testcases/' + tcId + '/run/' + runId + '/status/')
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (!data.ok) return;
+        renderRun(data);
+        if (data.status !== 'running') clearInterval(polling);
+      });
+  }
+
+  document.getElementById('runBtn').addEventListener('click', function () {
+    var btn = this; btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Starting...';
+    fetch('/automation-testing/' + projectPk + '/repository/testcases/' + tcId + '/run/', {method: 'POST', headers: {'X-CSRFToken': csrfToken()}})
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        btn.disabled = false; btn.innerHTML = '<i class="bi bi-play-fill"></i> Run this test case';
+        if (!data.ok) {
+          document.getElementById('runError').style.display = 'block';
+          document.getElementById('runError').textContent = data.error;
+          return;
+        }
+        document.getElementById('runError').style.display = 'none';
+        poll(data.run_id);
+        polling = setInterval(function () { poll(data.run_id); }, 1500);
+      });
+  });
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Project Type{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<div class="pf">
+  <div class="pf-head mb-3">
+    <div class="pf-eyebrow">{{ project.name }} · Automation by Self</div>
+    <h4 class="fw-bold mb-0"><i class="bi bi-grid-1x2 text-success"></i> What kind of project is this?</h4>
+    <small class="text-muted">Select one or more.</small>
+  </div>
+  <form method="post" class="panel" style="max-width:560px;">{% csrf_token %}
+    {% for value, label in workspace.PROJECT_TYPES %}
+      <label class="form-check mb-2 d-block">
+        <input type="checkbox" name="project_types" value="{{ value }}" class="form-check-input"
+               {% if value in workspace.direct_project_types %}checked{% endif %}>
+        {{ label }}
+        {% if value == 'Website' %}<span class="small text-muted">— Static, Dynamic, E-commerce, CMS</span>{% endif %}
+        {% if value == 'WebApp' %}<span class="small text-muted">— Browser-based business applications</span>{% endif %}
+        {% if value == 'Mobile' %}<span class="small text-muted">— Android, iOS</span>{% endif %}
+        {% if value == 'Desktop' %}<span class="small text-muted">— Windows, macOS, Linux</span>{% endif %}
+        {% if value == 'API' %}<span class="small text-muted">— REST, SOAP, GraphQL, gRPC</span>{% endif %}
+        {% if value == 'PWA' %}<span class="small text-muted">— Installable browser applications</span>{% endif %}
+        {% if value == 'Embedded' %}<span class="small text-muted">— Devices, sensors, firmware</span>{% endif %}
+        {% if value == 'Specialized' %}<span class="small text-muted">— Smart TV, Wearable, VR/AR, Kiosk, Games</span>{% endif %}
+      </label>
+    {% endfor %}
+    <button class="btn btn-pf mt-2"><i class="bi bi-arrow-right"></i> Continue</button>
+  </form>
+</div>
+{% endblock %}

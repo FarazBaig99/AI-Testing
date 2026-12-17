@@ -1,5 +1,6 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.db.models import Max
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
@@ -8,9 +9,12 @@ from projects.models import Project
 
 from dbtesting.qm_session import QmError, cdp_ready, default_chrome_profile
 
-from . import ai, architect, codegen, discovery, execution, ide, mentor_engine, recorder, scaffold
-from .models import (AISettings, ArchitectureDecision, AssistantMessage, AutomationWorkspace, ExecutionRun, Lesson,
-                     MentorMessage, RecordedSession)
+from . import (ai, app_config_schema, architect, codegen, crypto, discovery, execution, ide, mentor_engine,
+              recorder, repo_runner, scaffold, scan)
+from .models import (AISettings, AppConfig, ArchitectureDecision, AssistantMessage, AutomationWorkspace,
+                     ExecutionRun, Lesson, MentorMessage, RecordedSession, RepoElement, RepoPage, RepoRun,
+                     RepoTestCase, RepoTestStep, ScanSession)
+from .studio_runner.locators import to_code
 
 
 @login_required
@@ -49,10 +53,123 @@ def workspace(request, pk):
 
     if ws.mode == 'mentor' and not ws.mentor_cleared:
         return redirect('automation_mentor', pk=pk)
+    if ws.mode == 'direct' and not ws.direct_project_types:
+        return redirect('automation_project_type', pk=pk)
+    if ws.mode == 'direct' and not ws.environment_id and project.api_environments.exists():
+        return redirect('automation_environment', pk=pk)
+    if ws.mode == 'direct' and ws.direct_project_types and not ws.app_config_done:
+        return redirect('automation_app_config', pk=pk)
     return render(request, 'autotesting/direct.html', {
         'project': project, 'workspace': ws,
         'decisions': ws.decisions.order_by('-created_at'),
     })
+
+
+@login_required
+def automation_project_type(request, pk):
+    """Automation by Self: what kind of project is this (one or more) — asked right after the project is
+    picked, before environment/stack. Own vocabulary from the Mentor path's APP_TYPES question."""
+    project = get_object_or_404(Project, pk=pk)
+    ws = get_object_or_404(AutomationWorkspace, project=project)
+    if request.method == 'POST':
+        chosen = request.POST.getlist('project_types')
+        valid = dict(AutomationWorkspace.PROJECT_TYPES)
+        ws.direct_project_types = [c for c in chosen if c in valid]
+        if not ws.direct_project_types:
+            messages.error(request, 'Choose at least one project type.')
+        else:
+            ws.save(update_fields=['direct_project_types'])
+            return redirect('automation_workspace', pk=pk)
+    return render(request, 'autotesting/project_type.html', {'project': project, 'workspace': ws})
+
+
+@login_required
+def automation_app_config(request, pk):
+    """Automation by Self: Step 2 — dynamic, per-project-type configuration (PROJECT_TYPES selected
+    on the previous step each get their own tab/fields; 'Specialized' additionally picks a sub-type).
+    One POST saves every tab at once (fields are prefixed "<type>__<field>")."""
+    project = get_object_or_404(Project, pk=pk)
+    ws = get_object_or_404(AutomationWorkspace, project=project)
+    types = ws.direct_project_types or []
+    existing = {c.project_type: c for c in ws.app_configs.all()}
+
+    if request.method == 'POST':
+        for ptype in types:
+            if ptype == 'Specialized':
+                subtype = request.POST.get(f'{ptype}__subtype', '')
+                fields = app_config_schema.specialized_fields(subtype)
+            else:
+                subtype = ''
+                fields = app_config_schema.schema_for(ptype)
+            cfg = existing.get(ptype) or AppConfig(workspace=ws, project_type=ptype)
+            data = {'_subtype': subtype} if ptype == 'Specialized' else {}
+            secret_values = crypto.decrypt_secrets(cfg.secrets)
+            for f in fields:
+                key = f'{ptype}__{f["name"]}'
+                if f['type'] == 'checkbox':
+                    data[f['name']] = request.POST.get(key) == 'on'
+                elif f['type'] == 'password':
+                    new_val = request.POST.get(key, '').strip()
+                    if new_val:
+                        secret_values[f['name']] = new_val
+                else:
+                    data[f['name']] = request.POST.get(key, '').strip()
+            cfg.data = data
+            cfg.secrets = crypto.encrypt_secrets(secret_values)
+            cfg.save()
+        ws.app_config_done = True
+        ws.save(update_fields=['app_config_done'])
+        messages.success(request, 'Application configuration saved.')
+        return redirect('automation_workspace', pk=pk)
+
+    def build_rows(fields, data, secret_values):
+        rows = []
+        for f in fields:
+            row = dict(f)
+            if f['type'] == 'password':
+                row['has_value'] = bool(secret_values.get(f['name']))
+            else:
+                row['value'] = data.get(f['name'], '')
+            rows.append(row)
+        return rows
+
+    tabs = []
+    for ptype in types:
+        cfg = existing.get(ptype)
+        data = cfg.data if cfg else {}
+        secret_values = crypto.decrypt_secrets(cfg.secrets) if cfg else {}
+        current_subtype = data.get('_subtype', '')
+        if ptype == 'Specialized':
+            sub_groups = [{'code': code, 'label': label,
+                          'fields': build_rows(app_config_schema.specialized_fields(code),
+                                               data if code == current_subtype else {}, secret_values)}
+                         for code, label in app_config_schema.SPECIALIZED_SUBTYPES]
+            tabs.append({'code': ptype, 'label': dict(AutomationWorkspace.PROJECT_TYPES).get(ptype, ptype),
+                        'specialized': True, 'subtype': current_subtype, 'sub_groups': sub_groups})
+        else:
+            fields = build_rows(app_config_schema.schema_for(ptype), data, secret_values)
+            login_required_value = any(f['name'] == 'login_required' and f.get('value') for f in fields)
+            tabs.append({'code': ptype, 'label': dict(AutomationWorkspace.PROJECT_TYPES).get(ptype, ptype),
+                        'specialized': False, 'fields': fields, 'login_required_value': login_required_value})
+    return render(request, 'autotesting/app_config.html', {'project': project, 'workspace': ws, 'tabs': tabs})
+
+
+@login_required
+def automation_environment(request, pk):
+    """Automation by Self: pick which of the project's environments automation runs against — asked once,
+    right after the project, before anything else (Object Repository/Recorder/Execution all default to it)."""
+    project = get_object_or_404(Project, pk=pk)
+    ws = get_object_or_404(AutomationWorkspace, project=project)
+    envs = project.api_environments.all()
+    if request.method == 'POST':
+        env = envs.filter(pk=request.POST.get('environment')).first()
+        if not env:
+            messages.error(request, 'Choose an environment.')
+        else:
+            ws.environment = env
+            ws.save(update_fields=['environment'])
+            return redirect('automation_workspace', pk=pk)
+    return render(request, 'autotesting/environment.html', {'project': project, 'workspace': ws, 'environments': envs})
 
 
 @login_required
@@ -265,7 +382,7 @@ def architecture(request, pk):
 def recorder_page(request, pk):
     project = get_object_or_404(Project, pk=pk)
     ws = get_object_or_404(AutomationWorkspace, project=project)
-    env = project.api_environments.first() if hasattr(project, 'api_environments') else None
+    env = ws.environment or project.api_environments.first()
     session = ws.recordings.order_by('-started_at').first()
     return render(request, 'autotesting/recorder.html', {
         'project': project, 'workspace': ws, 'session': session,
@@ -421,3 +538,185 @@ def ide_chat(request, pk):
         return JsonResponse({'ok': False, 'error': str(exc)}, status=400)
     AssistantMessage.objects.create(workspace=ws, user=request.user, role='assistant', file_path=file_path, content=reply)
     return JsonResponse({'ok': True, 'reply': reply})
+
+
+# ---------------------------------------------------------------------------
+# "Automation Testing by Self" — Object Repository (PSW UI Test Studio
+# architecture: scan -> locators -> name-based test building -> fallback).
+# ---------------------------------------------------------------------------
+
+@login_required
+def repo_home(request, pk):
+    project = get_object_or_404(Project, pk=pk)
+    ws = get_object_or_404(AutomationWorkspace, project=project)
+    env = ws.environment or project.api_environments.first()
+    pages = list(ws.repo_pages.prefetch_related('elements__locators').all())
+    for page in pages:
+        for el in page.elements.all():
+            el.locator_rows = [{'strategy': l.strategy, 'value': l.value, 'match_count': l.match_count,
+                               'code': to_code(l.strategy, l.value)} for l in el.locators.all()]
+    return render(request, 'autotesting/repository.html', {
+        'project': project, 'workspace': ws, 'pages': pages,
+        'default_url': (env.base_url if env else '') or '',
+        'testcases': ws.repo_testcases.all(),
+    })
+
+
+@login_required
+@require_POST
+def repo_scan_start(request, pk):
+    project = get_object_or_404(Project, pk=pk)
+    ws = get_object_or_404(AutomationWorkspace, project=project)
+    page_name = request.POST.get('page_name', '').strip()[:120]
+    url = request.POST.get('url', '').strip()
+    if not page_name:
+        return JsonResponse({'ok': False, 'error': 'Give this page a name.'}, status=400)
+    if not url.startswith(('http://', 'https://')):
+        return JsonResponse({'ok': False, 'error': 'Enter the page URL, starting with http:// or https://.'}, status=400)
+    try:
+        session = scan.start_scan(ws, request.user, page_name, url)
+    except QmError as exc:
+        return JsonResponse({'ok': False, 'error': str(exc)}, status=400)
+    return JsonResponse({'ok': True, 'session_id': session.pk})
+
+
+@login_required
+def repo_scan_status(request, pk, session_id):
+    project = get_object_or_404(Project, pk=pk)
+    ws = get_object_or_404(AutomationWorkspace, project=project)
+    session = get_object_or_404(ScanSession, pk=session_id, workspace=ws)
+    findings = [{'id': f.pk, 'name': f.name, 'type': f.type, 'confidence': f.confidence,
+                'snippet': f.snippet,
+                'locators': [{'strategy': l['strategy'], 'value': l['value'], 'match_count': l.get('match_count', 0),
+                             'code': to_code(l['strategy'], l['value'])} for l in f.locators]}
+               for f in session.findings.all()]
+    return JsonResponse({'ok': True, 'status': session.status, 'error': session.error,
+                         'page_name': session.page_name, 'findings': findings})
+
+
+@login_required
+@require_POST
+def repo_scan_save(request, pk, session_id):
+    project = get_object_or_404(Project, pk=pk)
+    ws = get_object_or_404(AutomationWorkspace, project=project)
+    session = get_object_or_404(ScanSession, pk=session_id, workspace=ws)
+    selected_ids = [int(i) for i in request.POST.getlist('selected') if i.isdigit()]
+    name_overrides = {}
+    for key, value in request.POST.items():
+        if key.startswith('name_') and value.strip():
+            name_overrides[int(key[len('name_'):])] = value
+    page, created = scan.save_findings(session, selected_ids, name_overrides)
+    messages.success(request, f'Saved {created} element(s) to page "{page.name}".')
+    return redirect('automation_repository', pk=pk)
+
+
+@login_required
+@require_POST
+def repo_element_delete(request, pk, element_id):
+    project = get_object_or_404(Project, pk=pk)
+    ws = get_object_or_404(AutomationWorkspace, project=project)
+    element = get_object_or_404(RepoElement, pk=element_id, page__workspace=ws)
+    element.delete()
+    return redirect('automation_repository', pk=pk)
+
+
+@login_required
+@require_POST
+def repo_element_rename(request, pk, element_id):
+    project = get_object_or_404(Project, pk=pk)
+    ws = get_object_or_404(AutomationWorkspace, project=project)
+    element = get_object_or_404(RepoElement, pk=element_id, page__workspace=ws)
+    name = request.POST.get('name', '').strip()[:120]
+    if not name:
+        return JsonResponse({'ok': False, 'error': 'Name cannot be empty.'}, status=400)
+    if RepoElement.objects.filter(page=element.page, name=name).exclude(pk=element.pk).exists():
+        return JsonResponse({'ok': False, 'error': f'"{element.page.name}" already has an element named "{name}".'}, status=400)
+    element.name = name
+    element.save(update_fields=['name'])
+    return JsonResponse({'ok': True, 'name': name})
+
+
+@login_required
+@require_POST
+def repo_testcase_create(request, pk):
+    project = get_object_or_404(Project, pk=pk)
+    ws = get_object_or_404(AutomationWorkspace, project=project)
+    name = request.POST.get('name', '').strip()[:150]
+    if not name:
+        messages.error(request, 'Give the test case a name.')
+        return redirect('automation_repository', pk=pk)
+    tc = RepoTestCase.objects.create(workspace=ws, name=name)
+    return redirect('automation_repo_builder', pk=pk, tc_id=tc.pk)
+
+
+@login_required
+def repo_builder(request, pk, tc_id):
+    project = get_object_or_404(Project, pk=pk)
+    ws = get_object_or_404(AutomationWorkspace, project=project)
+    tc = get_object_or_404(RepoTestCase, pk=tc_id, workspace=ws)
+    pages = ws.repo_pages.prefetch_related('elements').all()
+    return render(request, 'autotesting/repo_builder.html', {
+        'project': project, 'workspace': ws, 'testcase': tc, 'pages': pages,
+        'steps': tc.steps.select_related('page', 'element', 'element__page').all(),
+        'actions': RepoTestStep.ACTIONS, 'runs': tc.runs.all()[:10],
+    })
+
+
+@login_required
+@require_POST
+def repo_step_add(request, pk, tc_id):
+    project = get_object_or_404(Project, pk=pk)
+    ws = get_object_or_404(AutomationWorkspace, project=project)
+    tc = get_object_or_404(RepoTestCase, pk=tc_id, workspace=ws)
+    action = request.POST.get('action', '')
+    if action not in dict(RepoTestStep.ACTIONS):
+        messages.error(request, 'Choose a valid action.')
+        return redirect('automation_repo_builder', pk=pk, tc_id=tc_id)
+    next_order = (tc.steps.aggregate(Max('order'))['order__max'] or 0) + 1
+    step = RepoTestStep(testcase=tc, order=next_order, action=action,
+                        value=request.POST.get('value', '').strip()[:500])
+    if action == 'goto':
+        step.page = get_object_or_404(RepoPage, pk=request.POST.get('page_id'), workspace=ws)
+    else:
+        element_id = request.POST.get('element_id')
+        if not element_id:
+            messages.error(request, 'Choose an element for this step.')
+            return redirect('automation_repo_builder', pk=pk, tc_id=tc_id)
+        step.element_id = element_id
+    step.save()
+    return redirect('automation_repo_builder', pk=pk, tc_id=tc_id)
+
+
+@login_required
+@require_POST
+def repo_step_delete(request, pk, tc_id, step_id):
+    project = get_object_or_404(Project, pk=pk)
+    ws = get_object_or_404(AutomationWorkspace, project=project)
+    tc = get_object_or_404(RepoTestCase, pk=tc_id, workspace=ws)
+    tc.steps.filter(pk=step_id).delete()
+    return redirect('automation_repo_builder', pk=pk, tc_id=tc_id)
+
+
+@login_required
+@require_POST
+def repo_run_start(request, pk, tc_id):
+    project = get_object_or_404(Project, pk=pk)
+    ws = get_object_or_404(AutomationWorkspace, project=project)
+    tc = get_object_or_404(RepoTestCase, pk=tc_id, workspace=ws)
+    try:
+        run = repo_runner.start_run(ws, tc)
+    except QmError as exc:
+        return JsonResponse({'ok': False, 'error': str(exc)}, status=400)
+    return JsonResponse({'ok': True, 'run_id': run.pk})
+
+
+@login_required
+def repo_run_status(request, pk, tc_id, run_id):
+    project = get_object_or_404(Project, pk=pk)
+    ws = get_object_or_404(AutomationWorkspace, project=project)
+    run = get_object_or_404(RepoRun, pk=run_id, workspace=ws, testcase_id=tc_id)
+    results = [{'order': r.order, 'description': r.description, 'status': r.status,
+               'locator_used': r.locator_used, 'fallback_used': r.fallback_used,
+               'error': r.error, 'duration_ms': r.duration_ms}
+              for r in run.results.all()]
+    return JsonResponse({'ok': True, 'status': run.status, 'error': run.error, 'results': results})

@@ -1,0 +1,325 @@
+{% extends "base.html" %}
+{% block title %}Object Repository{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<style>
+  .orx { --g:#0e7a5a; --g2:#e6f4ee; --gd:#0a5c43; --bd:#e3e7ea; --red:#c0392b; --red2:#fbeceb; --amb:#8a5a00; --amb2:#fdf3df; }
+  .orx .lbl { font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:#8a93a6; font-weight:700; margin-bottom:8px; }
+  .orx .card { background:#fff; border:1px solid var(--bd); border-radius:12px; padding:16px; }
+  .orx .tabs { display:flex; gap:22px; border-bottom:1px solid var(--bd); margin-bottom:16px; }
+  .orx .tabs a { padding:8px 2px; color:#6b7280; text-decoration:none; font-size:13.5px; font-weight:600; border-bottom:2px solid transparent; cursor:pointer; }
+  .orx .tabs a.on { color:var(--g); border-bottom-color:var(--g); }
+  .orx .btn-p2 { background:linear-gradient(135deg,var(--g),var(--gd)); color:#fff; border:none; }
+  .orx .btn-p2:hover { color:#fff; opacity:.9; }
+  .orx .btn-p2:disabled { opacity:.5; }
+  .orx .chip { display:inline-flex; align-items:center; gap:4px; padding:3px 11px; border-radius:999px; font-size:11px; font-weight:700; background:#eef0f3; color:#5b6472; border:none; }
+  .orx .chip.g { background:var(--g2); color:var(--g); }
+  .orx .chip.a { background:var(--amb2); color:var(--amb); }
+  .orx .chip.r { background:var(--red2); color:var(--red); }
+  .orx .ordot { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:6px; flex:none; }
+  .orx .ordot.g { background:var(--g); }
+  .orx .ordot.r { background:var(--red); }
+  .orx .orcode { font-family:ui-monospace,Consolas,monospace; font-size:11px; background:#f1f3f5; border:1px solid var(--bd); border-radius:6px; padding:1px 6px; cursor:pointer; color:#394150; display:inline-block; }
+  .orx .orcode:hover { background:#e9ebee; }
+  .orx .locrow { display:flex; align-items:center; gap:6px; margin-bottom:3px; font-size:12px; }
+  .orx .pagerow { display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:8px; cursor:pointer; font-size:13px; color:#333; margin-bottom:2px; }
+  .orx .pagerow:hover { background:#f4f6f8; }
+  .orx .pagerow.active { background:var(--g2); color:var(--g); font-weight:700; }
+  .orx .pagerow .cnt { color:#9aa3b2; font-size:11.5px; }
+  .orx .elname-input { border:1px solid transparent; background:transparent; font-size:13px; font-weight:600; padding:2px 6px; border-radius:6px; width:100%; }
+  .orx .elname-input:hover, .orx .elname-input:focus { border-color:var(--bd); background:#fff; outline:none; }
+  .orx .conf-word { font-weight:700; font-size:12px; }
+  .orx .conf-word.High { color:var(--g); }
+  .orx .conf-word.Medium { color:var(--amb); }
+  .orx .conf-word.Low { color:var(--red); }
+  .orx table.ortable th { font-size:11px; text-transform:uppercase; color:#8a93a6; font-weight:700; border-bottom:1px solid var(--bd); padding-bottom:8px; }
+  .orx table.ortable td { vertical-align:top; padding:10px 8px; border-bottom:1px solid #f0f2f4; }
+</style>
+<div class="pf orx">
+  <div class="pf-head mb-3 d-flex flex-wrap align-items-center gap-3">
+    <div class="me-auto">
+      <div class="pf-eyebrow">{{ project.name }} · Automation by Self</div>
+      <h4 class="fw-bold mb-0"><i class="bi bi-diagram-2 text-success"></i> Object Repository</h4>
+      <small class="text-muted">Every page and the elements on it. Tests use these names, never locators.</small>
+    </div>
+    <button type="button" class="btn btn-sm btn-p2" onclick="orShowTab('scan')"><i class="bi bi-search"></i> Scan this page</button>
+    <a href="{% url 'automation_workspace' project.pk %}" class="btn btn-sm btn-light border"><i class="bi bi-arrow-left"></i> Back</a>
+  </div>
+
+  <div class="tabs">
+    <a class="on" data-tab="pages" onclick="orShowTab('pages')">Pages &amp; elements</a>
+    <a data-tab="scan" onclick="orShowTab('scan')">Scan a page</a>
+    <a data-tab="testcases" onclick="orShowTab('testcases')">Test cases</a>
+  </div>
+
+  <div id="or-tab-pages">
+    <div class="row g-3">
+      <div class="col-lg-3">
+        <div class="card">
+          <div class="lbl">Pages ({{ pages|length }})</div>
+          <div id="orPageList">
+            {% for page in pages %}
+              <div class="pagerow {% if forloop.first %}active{% endif %}" data-page="p{{ page.pk }}" onclick="orSelectPage('p{{ page.pk }}', this)">
+                <span>{{ page.name }}</span>
+                <span class="cnt">{{ page.elements.count }}</span>
+              </div>
+            {% empty %}
+              <p class="small text-muted">No pages scanned yet.</p>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+      <div class="col-lg-9">
+        <div class="card">
+          {% for page in pages %}
+            <div class="or-page-panel" data-page="p{{ page.pk }}" style="{% if not forloop.first %}display:none;{% endif %}">
+              <div class="d-flex align-items-center mb-3">
+                <div>
+                  <div class="fw-bold">{{ page.name }} <span class="text-muted fw-normal small">· {{ page.elements.count }} element(s)</span></div>
+                  <div class="small text-muted">{{ page.url }}</div>
+                </div>
+              </div>
+              <table class="table ortable">
+                <thead><tr><th>Element</th><th>Type</th><th>Locators (tried in this order)</th><th>Confidence</th><th>Source</th><th></th></tr></thead>
+                <tbody>
+                  {% for el in page.elements.all %}
+                    <tr>
+                      <td style="min-width:150px;">
+                        <input class="elname-input" value="{{ el.name }}" data-element-id="{{ el.pk }}" onchange="orRenameElement(this)">
+                      </td>
+                      <td class="small text-muted">{{ el.type }}</td>
+                      <td style="min-width:260px;">
+                        {% for l in el.locator_rows %}
+                          <div class="locrow">
+                            <span class="ordot {% if l.match_count >= 1 %}g{% else %}r{% endif %}"></span>
+                            <code class="orcode" title="Click to copy" onclick="orCopy(this)">{{ l.code }}</code>
+                          </div>
+                        {% endfor %}
+                      </td>
+                      <td><span class="conf-word {{ el.confidence }}">{{ el.confidence }}</span></td>
+                      <td><span class="chip">Scan</span></td>
+                      <td class="text-end">
+                        <form method="post" action="{% url 'automation_repo_element_delete' project.pk el.pk %}" onsubmit="return confirm('Delete this element?');">
+                          {% csrf_token %}
+                          <button class="btn btn-sm btn-outline-danger border-0"><i class="bi bi-trash"></i></button>
+                        </form>
+                      </td>
+                    </tr>
+                  {% empty %}
+                    <tr><td colspan="6" class="text-muted small">No elements saved yet. Scan this page to find some.</td></tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          {% empty %}
+            <p class="small text-muted">No pages scanned yet. Use "Scan this page" above to get started.</p>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="or-tab-scan" style="display:none;">
+    <div class="row g-3">
+      <div class="col-lg-5">
+        <div class="card" id="scanPanel">
+          <div class="lbl">New page</div>
+          <label class="form-label small fw-semibold">Page name</label>
+          <input id="pageName" class="form-control form-control-sm mb-2" placeholder="Login Page">
+          <label class="form-label small fw-semibold">Page URL</label>
+          <input id="pageUrl" class="form-control form-control-sm mb-2" value="{{ default_url }}" placeholder="https://...">
+          <button id="scanBtn" class="btn btn-p2 w-100"><i class="bi bi-search"></i> Scan this page</button>
+          <div id="scanError" class="small text-danger mt-2" style="display:none;"></div>
+          <div id="scanStatus" class="small text-muted mt-2" style="display:none;">
+            <span class="spinner-border spinner-border-sm"></span> Opening the browser and scanning — a real Chrome window will open briefly. Nothing is clicked or typed, only looked at.
+          </div>
+        </div>
+      </div>
+      <div class="col-lg-7">
+        <div class="card" id="reviewPanel" style="display:none;">
+          <div class="d-flex align-items-center gap-2 mb-2 flex-wrap">
+            <div class="fw-bold" id="foundCount">0 found</div>
+            <div id="confChips" class="d-flex gap-1"></div>
+            <div class="ms-auto d-flex gap-1">
+              <button type="button" class="btn btn-sm btn-outline-secondary" onclick="orSelectFindings('hm')">Select High+Medium</button>
+              <button type="button" class="btn btn-sm btn-outline-secondary" onclick="orSelectFindings('all')">Select all</button>
+              <button type="button" class="btn btn-sm btn-outline-secondary" onclick="orSelectFindings('none')">Select none</button>
+            </div>
+          </div>
+          <table class="table ortable">
+            <thead><tr><th style="width:26px;"></th><th>Element name</th><th>Type</th><th>Locators</th><th>Confidence</th></tr></thead>
+            <tbody id="findingsBody"></tbody>
+          </table>
+          <button id="saveFindingsBtn" class="btn btn-p2 w-100 mt-2"><i class="bi bi-save"></i> Save selected to repository</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="or-tab-testcases" style="display:none;">
+    <div class="row g-3">
+      <div class="col-lg-6">
+        <div class="card">
+          <div class="lbl">Test cases</div>
+          <table class="table ortable">
+            <thead><tr><th>Name</th><th>Steps</th><th></th></tr></thead>
+            <tbody>
+              {% for tc in testcases %}
+                <tr>
+                  <td><a href="{% url 'automation_repo_builder' project.pk tc.pk %}">{{ tc.name }}</a></td>
+                  <td class="text-muted small">{{ tc.steps.count }}</td>
+                  <td class="text-end"><a href="{% url 'automation_repo_builder' project.pk tc.pk %}" class="btn btn-sm btn-outline-secondary">Open</a></td>
+                </tr>
+              {% empty %}
+                <tr><td colspan="3" class="text-muted small">No test cases yet.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          <form method="post" action="{% url 'automation_repo_testcase_create' project.pk %}" class="d-flex gap-2 mt-2">
+            {% csrf_token %}
+            <input name="name" class="form-control form-control-sm" placeholder="New test case name" required>
+            <button class="btn btn-sm btn-p2"><i class="bi bi-plus-lg"></i> Create</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  var projectPk = {{ project.pk }};
+  var polling = null;
+
+  function csrfToken() { var m = document.cookie.match(/csrftoken=([^;]+)/); return m ? m[1] : ''; }
+
+  window.orShowTab = function (name) {
+    ['pages', 'scan', 'testcases'].forEach(function (t) {
+      document.getElementById('or-tab-' + t).style.display = t === name ? 'block' : 'none';
+    });
+    document.querySelectorAll('.tabs a').forEach(function (a) { a.classList.toggle('on', a.dataset.tab === name); });
+  };
+
+  window.orSelectPage = function (key, el) {
+    document.querySelectorAll('.or-page-panel').forEach(function (p) { p.style.display = p.dataset.page === key ? 'block' : 'none'; });
+    document.querySelectorAll('.pagerow').forEach(function (r) { r.classList.toggle('active', r.dataset.page === key); });
+  };
+
+  window.orCopy = function (el) {
+    navigator.clipboard && navigator.clipboard.writeText(el.textContent);
+    var old = el.textContent; el.textContent = 'Copied!';
+    setTimeout(function () { el.textContent = old; }, 700);
+  };
+
+  window.orRenameElement = function (input) {
+    var id = input.dataset.elementId, name = input.value.trim();
+    if (!name) return;
+    var form = new FormData(); form.append('name', name);
+    fetch('/automation-testing/' + projectPk + '/repository/elements/' + id + '/rename/', {method: 'POST', headers: {'X-CSRFToken': csrfToken()}, body: form})
+      .then(function (r) { return r.json(); })
+      .then(function (data) { if (!data.ok) alert(data.error); else input.value = data.name; });
+  };
+
+  function confBadge(c) {
+    return '<span class="chip ' + (c === 'High' ? 'g' : c === 'Medium' ? 'a' : 'r') + '">' + c + ' ' +
+      lastFindings.filter(function (f) { return f.confidence === c; }).length + '</span>';
+  }
+
+  var lastFindings = [];
+
+  function renderFindingRow(f) {
+    var locs = f.locators.map(function (l) {
+      return '<div class="locrow"><span class="ordot ' + (l.match_count >= 1 ? 'g' : 'r') + '"></span>' +
+        '<code class="orcode" onclick="orCopy(this)">' + l.code.replace(/"/g, '&quot;') + '</code></div>';
+    }).join('');
+    return '<tr>' +
+      '<td><input class="form-check-input finding-cb" type="checkbox" value="' + f.id + '" ' + (f.confidence !== 'Low' ? 'checked' : '') + '></td>' +
+      '<td><input class="elname-input finding-name" data-id="' + f.id + '" value="' + f.name.replace(/"/g, '&quot;') + '"></td>' +
+      '<td class="small text-muted">' + f.type + '</td>' +
+      '<td>' + locs + '</td>' +
+      '<td><span class="conf-word ' + f.confidence + '">' + (f.confidence === 'Low' ? 'Low: needs a look' : f.confidence) + '</span></td>' +
+      '</tr>';
+  }
+
+  window.orSelectFindings = function (mode) {
+    document.querySelectorAll('.finding-cb').forEach(function (cb, i) {
+      var f = lastFindings[i];
+      cb.checked = mode === 'all' || (mode === 'hm' && f.confidence !== 'Low');
+    });
+  };
+
+  function poll(sessionId) {
+    fetch('/automation-testing/' + projectPk + '/repository/scan/' + sessionId + '/status/')
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (!data.ok) return;
+        if (data.status === 'running' || data.status === 'starting') {
+          document.getElementById('scanStatus').style.display = 'block';
+          return;
+        }
+        clearInterval(polling);
+        document.getElementById('scanStatus').style.display = 'none';
+        if (data.status === 'error') {
+          document.getElementById('scanError').style.display = 'block';
+          document.getElementById('scanError').textContent = data.error;
+          return;
+        }
+        lastFindings = data.findings;
+        document.getElementById('foundCount').textContent = data.findings.length + ' found on "' + data.page_name + '"';
+        document.getElementById('confChips').innerHTML = ['High', 'Medium', 'Low'].map(confBadge).join('');
+        document.getElementById('findingsBody').innerHTML = data.findings.map(renderFindingRow).join('') ||
+          '<tr><td colspan="5" class="text-muted small">No interactive elements were found on this page.</td></tr>';
+        document.getElementById('reviewPanel').style.display = 'block';
+        document.getElementById('saveFindingsBtn').dataset.sessionId = sessionId;
+      });
+  }
+
+  document.getElementById('scanBtn').addEventListener('click', function () {
+    var btn = this;
+    var name = document.getElementById('pageName').value.trim();
+    var url = document.getElementById('pageUrl').value.trim();
+    document.getElementById('scanError').style.display = 'none';
+    if (!name) { document.getElementById('scanError').style.display = 'block'; document.getElementById('scanError').textContent = 'Give this page a name.'; return; }
+    btn.disabled = true; btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Starting...';
+    var form = new FormData();
+    form.append('page_name', name);
+    form.append('url', url);
+    fetch('/automation-testing/' + projectPk + '/repository/scan/', {method: 'POST', headers: {'X-CSRFToken': csrfToken()}, body: form})
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        btn.disabled = false; btn.innerHTML = '<i class="bi bi-search"></i> Scan this page';
+        if (!data.ok) {
+          document.getElementById('scanError').style.display = 'block';
+          document.getElementById('scanError').textContent = data.error;
+          return;
+        }
+        poll(data.session_id);
+        polling = setInterval(function () { poll(data.session_id); }, 1500);
+      });
+  });
+
+  document.getElementById('saveFindingsBtn').addEventListener('click', function () {
+    var sessionId = this.dataset.sessionId;
+    if (!sessionId) return;
+    var form = document.createElement('form');
+    form.method = 'post';
+    form.action = '/automation-testing/' + projectPk + '/repository/scan/' + sessionId + '/save/';
+    var csrf = document.createElement('input');
+    csrf.type = 'hidden'; csrf.name = 'csrfmiddlewaretoken'; csrf.value = csrfToken();
+    form.appendChild(csrf);
+    document.querySelectorAll('.finding-cb:checked').forEach(function (cb) {
+      var inp = document.createElement('input');
+      inp.type = 'hidden'; inp.name = 'selected'; inp.value = cb.value;
+      form.appendChild(inp);
+      var nameInput = document.querySelector('.finding-name[data-id="' + cb.value + '"]');
+      if (nameInput) {
+        var nameField = document.createElement('input');
+        nameField.type = 'hidden'; nameField.name = 'name_' + cb.value; nameField.value = nameInput.value;
+        form.appendChild(nameField);
+      }
+    });
+    document.body.appendChild(form);
+    form.submit();
+  });
+})();
+</script>
+{% endblock %}

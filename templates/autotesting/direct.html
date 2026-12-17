@@ -7,7 +7,10 @@
     <div class="me-auto">
       <div class="pf-eyebrow">{{ project.name }} · Automation by Self</div>
       <h4 class="fw-bold mb-0"><i class="bi bi-cpu text-success"></i> Automation Testing</h4>
-      <small class="text-muted">Application type: {{ project.project_type }}</small>
+      <small class="text-muted">Project type: <b>{{ workspace.direct_project_types_display|default:project.project_type }}</b> (<a href="{% url 'automation_project_type' project.pk %}">change</a>)
+        {% if workspace.environment %} · Environment: <b>{{ workspace.environment.name }}</b> (<a href="{% url 'automation_environment' project.pk %}">change</a>){% endif %}
+        {% if workspace.direct_project_types %} · Application Config (<a href="{% url 'automation_app_config' project.pk %}">change</a>){% endif %}
+      </small>
     </div>
     <a href="{% url 'automation_ai_settings' %}" class="btn btn-sm btn-light border"><i class="bi bi-gear"></i> AI Settings</a>
   </div>
@@ -41,6 +44,7 @@
         <a href="{% url 'automation_architecture' project.pk %}" class="btn btn-outline-pf mt-2"><i class="bi bi-diagram-3"></i> Open Architecture Builder</a>
       {% endif %}
       <a href="{% url 'automation_recorder' project.pk %}" class="btn btn-outline-pf mt-2 ms-2"><i class="bi bi-record-circle"></i> Browser Recorder</a>
+      <a href="{% url 'automation_repository' project.pk %}" class="btn btn-outline-pf mt-2 ms-2"><i class="bi bi-diagram-2"></i> Object Repository</a>
       {% if workspace.is_stack_configured %}
         <a href="{% url 'automation_execution' project.pk %}" class="btn btn-outline-pf mt-2 ms-2"><i class="bi bi-play-circle"></i> Execution Engine</a>
         <a href="{% url 'automation_studio' project.pk %}" class="btn btn-outline-pf mt-2 ms-2"><i class="bi bi-code-slash"></i> Code Studio</a>

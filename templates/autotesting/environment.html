@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Select Environment{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<div class="pf">
+  <div class="pf-head mb-3 d-flex align-items-center gap-3">
+    <div class="me-auto">
+      <div class="pf-eyebrow">{{ project.name }} · Automation by Self</div>
+      <h4 class="fw-bold mb-0"><i class="bi bi-hdd-network text-success"></i> Select Environment</h4>
+      <small class="text-muted">Which environment should automation run against? Object Repository, Browser Recorder and Execution all default to its URL.</small>
+    </div>
+  </div>
+  <form method="post" class="row g-3">
+    {% csrf_token %}
+    {% for env in environments %}
+      <div class="col-md-6 col-xl-4">
+        <label class="panel d-block h-100" style="cursor:pointer;">
+          <div class="d-flex align-items-start">
+            <input type="radio" name="environment" value="{{ env.pk }}" class="form-check-input mt-1 me-3" {% if env.pk == workspace.environment_id or not workspace.environment_id and forloop.first %}checked{% endif %} required>
+            <div>
+              <b>{{ env.name }}</b><br>
+              <small class="text-muted">{{ env.base_url|default:"No base URL set" }}</small>
+            </div>
+          </div>
+        </label>
+      </div>
+    {% empty %}
+      <div class="col-12"><div class="panel text-center text-muted">No environments configured for this project. <a href="{% url 'api_environments' project.pk %}">Add one in API Testing</a>.</div></div>
+    {% endfor %}
+    {% if environments %}
+      <div class="col-12">
+        <button class="btn btn-pf"><i class="bi bi-check2-circle"></i> Continue</button>
+      </div>
+    {% endif %}
+  </form>
+</div>
+{% endblock %}

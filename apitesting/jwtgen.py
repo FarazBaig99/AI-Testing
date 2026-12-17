@@ -55,6 +55,30 @@ def _sign_ec(alg, signing_input, pem):
     return r.to_bytes(size, 'big') + s.to_bytes(size, 'big')
 
 
+EC_CURVES = {'ES256': 'SECP256R1', 'ES384': 'SECP384R1', 'ES512': 'SECP521R1'}
+
+
+def generate_key(alg):
+    """-> dict for the 'Generate a new key' button: {'secret': ...} for HMAC, or {'private_key', 'public_key'}
+    (PEM) for RSA/EC. Raises ValueError for an unknown algorithm. Nothing here is saved or logged."""
+    if alg in HMAC_ALGS:
+        import secrets
+        return {'secret': secrets.token_urlsafe(32)}
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec, rsa
+    if alg in RSA_ALGS:
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    elif alg in EC_ALGS:
+        key = ec.generate_private_key(getattr(ec, EC_CURVES[alg])())
+    else:
+        raise ValueError(f'Unknown algorithm "{alg}".')
+    private_pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                     serialization.NoEncryption()).decode('ascii')
+    public_pem = key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode('ascii')
+    return {'private_key': private_pem, 'public_key': public_pem}
+
+
 def encode(header, payload, alg, secret='', private_key=''):
     """-> (token, '') or (None, error). header/payload are plain dicts; alg/kid are added to the header here."""
     if alg not in ALGS:

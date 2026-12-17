@@ -168,7 +168,12 @@ def guess_language(content_type, body):
 
 
 def _response(resp, started):
-    raw = resp.read(MAX_BODY + 1)
+    try:
+        raw = resp.read(MAX_BODY + 1)
+    except http.client.IncompleteRead as exc:
+        # the server declared a Content-Length but closed the connection before sending that much (seen on
+        # error responses through some gateways/proxies) - use what was actually received instead of crashing
+        raw = exc.partial
     ms = int((time.monotonic() - started) * 1000)
     truncated = len(raw) > MAX_BODY
     raw = raw[:MAX_BODY]

@@ -26,6 +26,7 @@ urlpatterns = [
     path('auth/', workspace.api_ws_auth, name='api_ws_auth'),
     path('cookies/', workspace.api_ws_cookies, name='api_ws_cookies'),
     path('jwt/', workspace.api_ws_jwt, name='api_ws_jwt'),
+    path('jwt/keygen/', workspace.api_ws_jwt_keygen, name='api_ws_jwt_keygen'),
     path('collections/<int:collection_id>/settings/', workspace.api_ws_collection_settings,
          name='api_ws_collection_settings'),
     path('collections/<int:collection_id>/intel/', workspace.collection_intel, name='api_collection_intel'),

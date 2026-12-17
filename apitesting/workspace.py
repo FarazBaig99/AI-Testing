@@ -797,6 +797,24 @@ def api_ws_cookies(request):
 
 @login_required
 @require_POST
+def api_ws_jwt_keygen(request):
+    """'Generate a new key' button next to the Generate JWT tool: a fresh shared secret (HMAC) or key pair
+    (RSA/EC), generated locally and never saved - the caller pastes it straight into the form above."""
+    try:
+        data = json.loads(request.body or b'{}')
+    except ValueError:
+        return JsonResponse({'ok': False, 'error': 'Bad request data.'}, status=400)
+    alg = str(data.get('alg') or '')
+    if alg not in jwtgen.ALGS:
+        return JsonResponse({'ok': False, 'error': 'Choose an algorithm.'})
+    try:
+        return JsonResponse({'ok': True, **jwtgen.generate_key(alg)})
+    except Exception as exc:        # noqa: BLE001 - must answer with a message, never a 500
+        return JsonResponse({'ok': False, 'error': f'Could not generate a key: {exc}'})
+
+
+@login_required
+@require_POST
 def api_ws_jwt(request):
     """Build and sign a JWT by hand (HMAC with a shared secret, or RSA/ECDSA with a pasted private key). Nothing is
     saved here; the token is only returned, and the caller may separately save it as a variable."""

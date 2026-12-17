@@ -688,12 +688,21 @@
         <div class="input-group input-group-sm">
           <input id="jwtSecret" type="password" class="form-control font-monospace" autocomplete="off">
           <button type="button" class="btn btn-light border" id="jwtSecretEye" title="Show secret"><i class="bi bi-eye"></i></button>
+          <button type="button" class="btn btn-light border" id="jwtSecretGen" title="Generate a random secret"><i class="bi bi-magic"></i> Generate</button>
         </div>
       </div>
       <div id="jwtKeyRow" class="mb-2" hidden>
         <label class="form-label small fw-semibold">Private key (PEM)</label>
         <textarea id="jwtKey" class="form-control form-control-sm font-monospace" rows="4" spellcheck="false"
                   placeholder="-----BEGIN PRIVATE KEY-----&#10;...&#10;-----END PRIVATE KEY-----"></textarea>
+        <div class="d-flex gap-2 align-items-center mt-1">
+          <button type="button" class="btn btn-sm btn-light border" id="jwtKeyGen"><i class="bi bi-magic"></i> Generate a new key pair</button>
+          <span class="small text-muted">No key yet? This makes one on BaigNova's side - nothing is saved or sent anywhere.</span>
+        </div>
+        <div id="jwtPubKeyRow" class="mt-2" hidden>
+          <label class="form-label small">Public key (PEM) - share this with whoever verifies the token; the private key above never leaves this box</label>
+          <textarea id="jwtPubKey" class="form-control form-control-sm font-monospace" rows="4" readonly spellcheck="false"></textarea>
+        </div>
       </div>
       <div class="small fw-semibold mb-1">Claims</div>
       <div class="row g-2 mb-2">
@@ -834,7 +843,7 @@
 (() => {
   const CSRF = '{{ csrf_token }}';
   const URLS = {req: '{% url "api_ws_request" %}', send: '{% url "api_ws_send" %}', save: '{% url "api_ws_save" %}', move: '{% url "api_ws_move" %}', variables: '{% url "api_ws_variables" %}', resolve: '{% url "api_ws_resolve" %}', setVar: '{% url "api_ws_variable_set" %}', extract: '{% url "api_ws_extract" %}', reorderCols: '{% url "api_ws_reorder_collections" %}', lovQuick: '{% url "api_ws_lov_quick" %}', autofill: '{% url "api_ws_autofill" %}', lovData: '{% url "api_ws_lov" %}', runs: '{% url "api_ws_runs" %}', brain: '{% url "api_ws_brain" %}', lovPage: '{% url "api_lov_page" %}',
-                auth: '{% url "api_ws_auth" %}', cookies: '{% url "api_ws_cookies" %}', jwt: '{% url "api_ws_jwt" %}', rename: '{% url "api_ws_rename" %}',
+                auth: '{% url "api_ws_auth" %}', cookies: '{% url "api_ws_cookies" %}', jwt: '{% url "api_ws_jwt" %}', jwtKeygen: '{% url "api_ws_jwt_keygen" %}', rename: '{% url "api_ws_rename" %}',
                 page: '{% url "api_workspace" %}'};
   const $ = id => document.getElementById(id);
   const DATE_FORMATS = {{ date_formats|safe }};           // [{name, pattern, now}] for the date LOV format picker
@@ -3128,12 +3137,31 @@
   document.querySelectorAll('#jwtAlg')[0].addEventListener('change', () => {
     const hmac = $('jwtAlg').value.startsWith('HS');
     $('jwtSecretRow').hidden = !hmac; $('jwtKeyRow').hidden = hmac;
+    $('jwtPubKeyRow').hidden = true; $('jwtPubKey').value = '';
   });
   $('jwtSecretEye').addEventListener('click', () => {
     const show = $('jwtSecret').type === 'password';
     $('jwtSecret').type = show ? 'text' : 'password';
     $('jwtSecretEye').innerHTML = `<i class="bi bi-eye${show ? '-slash' : ''}"></i>`;
   });
+  async function jwtKeygen(button) {
+    const alg = $('jwtAlg').value;
+    button.disabled = true;
+    try {
+      const out = await postJSON(URLS.jwtKeygen, {alg});
+      if (!out.ok) { $('jwtError').textContent = out.error || 'Could not generate a key.'; return; }
+      $('jwtError').textContent = '';
+      if ('secret' in out) {
+        $('jwtSecret').value = out.secret; $('jwtSecret').type = 'text';
+        $('jwtSecretEye').innerHTML = '<i class="bi bi-eye-slash"></i>';
+      } else {
+        $('jwtKey').value = out.private_key;
+        $('jwtPubKey').value = out.public_key; $('jwtPubKeyRow').hidden = false;
+      }
+    } finally { button.disabled = false; }
+  }
+  $('jwtSecretGen').addEventListener('click', () => jwtKeygen($('jwtSecretGen')));
+  $('jwtKeyGen').addEventListener('click', () => jwtKeygen($('jwtKeyGen')));
   $('jwtGenerate').addEventListener('click', async () => {
     $('jwtError').textContent = ''; $('jwtResult').hidden = true;
     const alg = $('jwtAlg').value;

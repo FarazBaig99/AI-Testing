@@ -373,7 +373,22 @@
               </div>
               <div class="col-md-8">
                 <div data-auth="none" class="small text-muted pt-4">This request does not use any authorization.</div>
-                <div data-auth="bearer" hidden><label class="form-label small fw-semibold">Token</label><input id="authToken" type="password" class="form-control form-control-sm code" autocomplete="off"></div>
+                <div data-auth="bearer" hidden>
+                  <div class="d-flex align-items-center justify-content-between mb-1">
+                    <label class="form-label small fw-semibold mb-0">Token</label>
+                    <div class="dropdown" id="authTokenPick" title="Use a JWT already saved from the Generate JWT tab as this token">
+                      <button type="button" class="btn btn-sm btn-light border dropdown-toggle py-0" data-bs-toggle="dropdown"><i class="bi bi-key"></i> <span id="authTokenPickLabel">Use saved JWT</span></button>
+                      <ul class="dropdown-menu dropdown-menu-end small p-0" id="authTokenPickMenu" style="max-height:340px;overflow:auto;min-width:260px">
+                        <li class="px-2 pt-2 pb-1 bg-white" style="position:sticky;top:0"><input type="text" class="form-control form-control-sm" id="authTokenPickFilter" placeholder="Filter by name…" autocomplete="off"></li>
+                        <div id="authTokenPickRows"></div>
+                      </ul>
+                    </div>
+                  </div>
+                  <div class="input-group input-group-sm">
+                    <input id="authToken" type="password" class="form-control code" autocomplete="off">
+                    <button type="button" class="btn btn-light border" id="authTokenEye" title="Show token"><i class="bi bi-eye"></i></button>
+                  </div>
+                </div>
                 <div data-auth="basic" hidden>
                   <label class="form-label small fw-semibold">Username</label><input id="authUser" class="form-control form-control-sm mb-2" autocomplete="off">
                   <label class="form-label small fw-semibold">Password</label><input id="authPass" type="password" class="form-control form-control-sm" autocomplete="new-password"></div>
@@ -595,6 +610,7 @@
     <div class="rtabs mb-3" id="authTabs">
       <button type="button" data-atab="login" class="active">Environment Login</button>
       <button type="button" data-atab="cookies">Cookies</button>
+      <button type="button" data-atab="jwtsaved">Saved JWT</button>
       <button type="button" data-atab="jwt">Generate JWT</button>
     </div>
     <div data-apane="login">
@@ -666,6 +682,14 @@
           <div class="col-md-6 d-flex gap-2 align-items-center"><button type="button" class="btn btn-sm btn-pf" id="cookieAdd"><i class="bi bi-plus"></i> Add cookie</button><span class="small text-danger" id="cookieError"></span></div>
         </div>
       </div>
+    </div>
+    <div data-apane="jwtsaved" hidden>
+      <div class="small text-muted mb-2">Every JWT recipe saved from the <b>Generate JWT</b> tab (algorithm, claims and where it was saved as a variable) - never the secret / private key, which is never stored. Pick one to reopen it in Generate JWT without retyping the claims.</div>
+      <div id="jwtSavedEmpty" class="small text-muted" hidden>No saved JWTs yet. Generate one and click <b>Save variable</b> - it will show up here.</div>
+      <table class="table table-sm align-middle mb-0" id="jwtSavedTable" hidden>
+        <thead><tr><th>Name</th><th>Project</th><th>Algorithm</th><th>Last saved to</th><th>Updated</th><th></th></tr></thead>
+        <tbody id="jwtSavedBody"></tbody>
+      </table>
     </div>
     <div data-apane="jwt" hidden>
       <div class="small text-muted mb-2">Build and sign a JWT by hand, then save it as a variable (e.g. <code>{% templatetag openvariable %}jwt{% templatetag closevariable %}</code>) so requests send it as <code>Authorization: Bearer {% templatetag openvariable %}jwt{% templatetag closevariable %}</code>. The secret / private key is used only to sign and is never saved.</div>
@@ -843,7 +867,7 @@
 (() => {
   const CSRF = '{{ csrf_token }}';
   const URLS = {req: '{% url "api_ws_request" %}', send: '{% url "api_ws_send" %}', save: '{% url "api_ws_save" %}', move: '{% url "api_ws_move" %}', variables: '{% url "api_ws_variables" %}', resolve: '{% url "api_ws_resolve" %}', setVar: '{% url "api_ws_variable_set" %}', extract: '{% url "api_ws_extract" %}', reorderCols: '{% url "api_ws_reorder_collections" %}', lovQuick: '{% url "api_ws_lov_quick" %}', autofill: '{% url "api_ws_autofill" %}', lovData: '{% url "api_ws_lov" %}', runs: '{% url "api_ws_runs" %}', brain: '{% url "api_ws_brain" %}', lovPage: '{% url "api_lov_page" %}',
-                auth: '{% url "api_ws_auth" %}', cookies: '{% url "api_ws_cookies" %}', jwt: '{% url "api_ws_jwt" %}', jwtKeygen: '{% url "api_ws_jwt_keygen" %}', rename: '{% url "api_ws_rename" %}',
+                auth: '{% url "api_ws_auth" %}', cookies: '{% url "api_ws_cookies" %}', jwt: '{% url "api_ws_jwt" %}', jwtKeygen: '{% url "api_ws_jwt_keygen" %}', jwtSaved: '{% url "api_ws_jwt_saved" %}', rename: '{% url "api_ws_rename" %}',
                 page: '{% url "api_workspace" %}'};
   const $ = id => document.getElementById(id);
   const DATE_FORMATS = {{ date_formats|safe }};           // [{name, pattern, now}] for the date LOV format picker
@@ -1487,7 +1511,7 @@
     $('authType').value = a.type || 'none'; $('authType').dispatchEvent(new Event('change'));
     $('authToken').value = a.token || ''; $('authUser').value = a.username || ''; $('authPass').value = a.password || '';
     $('authKey').value = a.key || ''; $('authValue').value = a.value || ''; $('authAddTo').value = a.add_to || 'header';
-    renderLoginPick();
+    renderLoginPick(); renderAuthTokenPick();
     document.querySelectorAll('input[name=bodyMode]').forEach(r => r.checked = r.value === (spec.body_mode || 'none'));
     $('rawLang').value = spec.raw_language || 'json';
     $('rawBody').value = spec.body || ''; $('gqlQuery').value = spec.graphql_query || ''; $('gqlVars').value = spec.graphql_variables || '';
@@ -1580,6 +1604,52 @@
     $('loginManage').addEventListener('click', () => $('authBtn').click());
   }
 
+  $('authTokenEye').addEventListener('click', () => {
+    const show = $('authToken').type === 'password';
+    $('authToken').type = show ? 'text' : 'password';
+    $('authTokenEye').innerHTML = `<i class="bi bi-eye${show ? '-slash' : ''}"></i>`;
+  });
+
+  // ---------- point the Bearer Token field at an already-saved variable (e.g. a JWT) ----------
+  function authTokenVarName() {
+    const m = /^\{\{\s*([\w.\-$]+)\s*\}\}$/.exec(($('authToken').value || '').trim());
+    return m ? m[1] : '';
+  }
+  let authTokenPickRows = [];
+  let savedJwtConfigs = [];
+  async function loadSavedJwtConfigs() {
+    try { savedJwtConfigs = (await (await fetch(URLS.jwtSaved)).json()).configs || []; } catch (e) { savedJwtConfigs = []; }
+  }
+  function renderAuthTokenPick() {
+    const chosen = authTokenVarName();
+    $('authTokenPickLabel').textContent = chosen || 'Use saved JWT';
+    const projectId = current && current.environment
+      && (authOverview.projects.find(p => p.environments.some(e => e.id === current.environment)) || {}).id;
+    authTokenPickRows = savedJwtConfigs.filter(c => !projectId || String(c.project) === String(projectId))
+      .map(c => ({name: c.name, scope: c.last_scope || '', source: c.last_environment_name || c.project_name}));
+    renderAuthTokenPickRows('');
+  }
+  function renderAuthTokenPickRows(filterText) {
+    const chosen = authTokenVarName();
+    const f = filterText.trim().toLowerCase();
+    const rows = f ? authTokenPickRows.filter(r => r.name.toLowerCase().includes(f)) : authTokenPickRows;
+    $('authTokenPickRows').innerHTML = rows.length ? rows.map(r => `<li><button type="button" class="dropdown-item small d-flex align-items-start gap-2" data-varname="${esc(r.name)}">
+        <i class="bi bi-check2 ${chosen === r.name ? '' : 'invisible'}"></i><span><code>{% templatetag openvariable %}${esc(r.name)}{% templatetag closevariable %}</code><div class="text-muted" style="font-size:.7rem">${esc(r.scope)} · ${esc(r.source)}</div></span></button></li>`).join('')
+      : `<li><span class="dropdown-item-text small text-muted">${authTokenPickRows.length ? 'No saved JWT name matches that filter.' : 'No saved JWTs yet for this project. Generate one in the Generate JWT tab and click Save variable.'}</span></li>`;
+    $('authTokenPickRows').querySelectorAll('[data-varname]').forEach(b => b.addEventListener('click', () => {
+      $('authToken').value = '{% templatetag openvariable %}' + b.dataset.varname + '{% templatetag closevariable %}';
+      renderAuthTokenPick();
+    }));
+  }
+  $('authTokenPickFilter').addEventListener('input', e => renderAuthTokenPickRows(e.target.value));
+  $('authTokenPickFilter').addEventListener('click', e => e.stopPropagation());
+  $('authTokenPick').addEventListener('shown.bs.dropdown', async () => {
+    $('authTokenPickFilter').value = '';
+    await loadSavedJwtConfigs();
+    renderAuthTokenPick();
+    $('authTokenPickFilter').focus();
+  });
+
   // ---------- hover a {{variable}} to see its value ----------
   let varScopes = [];
   const VAR_TOKEN = /\{\{\s*([\w.\-$]+)\s*\}\}/g;
@@ -1590,6 +1660,7 @@
     const q = new URLSearchParams({environment: current.environment || '', collection: current.collection || ''});
     try { varScopes = (await (await fetch(`${URLS.resolve}?${q}`)).json()).scopes; } catch (e) { varScopes = []; }
     recolorVars();
+    if ($('authTokenPickMenu')) renderAuthTokenPick();
   }
   function describeVar(name) {
     if (DYNAMIC[name]) return {value: `Filled with ${DYNAMIC[name]} when the request is sent`, scope: 'Dynamic variable', source: ''};
@@ -3108,6 +3179,7 @@
     document.querySelectorAll('[data-apane]').forEach(p => p.hidden = p.dataset.apane !== b.dataset.atab);
     if (b.dataset.atab === 'cookies') loadCookies();
     if (b.dataset.atab === 'jwt') fillJwtProjectOptions();
+    if (b.dataset.atab === 'jwtsaved') loadJwtSaved();
   }));
   $('authHintBtn').addEventListener('click', () => $('authBtn').click());
   $('authBtn').addEventListener('click', async () => {
@@ -3191,10 +3263,61 @@
     if (out.ok) {
       $('jwtSaveMsg').innerHTML = `<span class="text-success"><i class="bi bi-check-circle-fill"></i> <code>{% templatetag openvariable %}${esc(out.key)}{% templatetag closevariable %}</code> saved in <b>${esc(out.label)}</b>.</span>`;
       loadVarScopes();
+      postJSON(URLS.jwtSaved, {
+        project: $('jwtProject').value, name: key, alg: $('jwtAlg').value, kid: $('jwtKid').value.trim(),
+        sub: $('jwtSub').value.trim(), iss: $('jwtIss').value.trim(), aud: $('jwtAud').value.trim(),
+        exp_minutes: $('jwtExp').value, nbf_minutes: $('jwtNbf').value, iat: $('jwtIat').checked,
+        claims: $('jwtClaims').value, environment: $('jwtEnv').value, scope,
+      });
     } else {
       $('jwtSaveMsg').innerHTML = `<span class="text-danger">${esc(out.error || 'Could not save.')}</span>`;
     }
   });
+
+  // ---------- Saved JWT: remembered Generate JWT recipes (never the secret/private key) ----------
+  async function loadJwtSaved() {
+    const out = await (await fetch(URLS.jwtSaved)).json();
+    renderJwtSavedTable(out.configs || []);
+  }
+  function renderJwtSavedTable(configs) {
+    $('jwtSavedEmpty').hidden = configs.length > 0;
+    $('jwtSavedTable').hidden = configs.length === 0;
+    $('jwtSavedBody').innerHTML = configs.map(c => `<tr>
+        <td><code>{% templatetag openvariable %}${esc(c.name)}{% templatetag closevariable %}</code></td>
+        <td class="small">${esc(c.project_name)}</td>
+        <td class="small">${esc(c.algorithm)}</td>
+        <td class="small">${c.last_environment_name ? `${esc(c.last_scope)} · ${esc(c.last_environment_name)}` : esc(c.last_scope || '-')}</td>
+        <td class="small text-muted">${esc(c.updated_at)}</td>
+        <td class="text-end">
+          <button type="button" class="btn btn-sm btn-light border" data-edit="${c.id}" title="Reopen in Generate JWT"><i class="bi bi-pencil"></i></button>
+          <button type="button" class="btn btn-sm btn-light border text-danger" data-del="${c.id}" title="Delete"><i class="bi bi-trash"></i></button>
+        </td></tr>`).join('');
+    $('jwtSavedBody').querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', () => {
+      const c = configs.find(x => String(x.id) === b.dataset.edit);
+      if (c) editJwtSavedConfig(c);
+    }));
+    $('jwtSavedBody').querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', async () => {
+      const c = configs.find(x => String(x.id) === b.dataset.del);
+      if (!c || !confirm(`Delete the saved JWT recipe "${c.name}"? The variable value already saved from it is not affected.`)) return;
+      await postJSON(URLS.jwtSaved, {action: 'delete', id: c.id});
+      loadJwtSaved();
+    }));
+  }
+  function editJwtSavedConfig(c) {
+    document.querySelector('#authTabs [data-atab="jwt"]').click();
+    $('jwtAlg').value = c.algorithm; $('jwtAlg').dispatchEvent(new Event('change'));
+    $('jwtKid').value = c.kid; $('jwtSub').value = c.sub; $('jwtIss').value = c.iss; $('jwtAud').value = c.aud;
+    $('jwtExp').value = c.exp_minutes; $('jwtNbf').value = c.nbf_minutes; $('jwtIat').checked = c.include_iat;
+    $('jwtClaims').value = c.extra_claims; $('jwtSecret').value = ''; $('jwtKey').value = '';
+    $('jwtPubKeyRow').hidden = true; $('jwtPubKey').value = '';
+    $('jwtResult').hidden = true; $('jwtError').textContent = '';
+    fillJwtProjectOptions();
+    if (authOverview.projects.some(p => String(p.id) === String(c.project))) $('jwtProject').value = c.project;
+    fillJwtEnvOptions($('jwtProject').value, c.last_environment);
+    $('jwtScope').value = c.last_scope || 'environment';
+    $('jwtVarName').value = c.name;
+    toast(`<i class="bi bi-arrow-repeat"></i> "${esc(c.name)}" reopened - paste the ${c.algorithm.startsWith('HS') ? 'shared secret' : 'private key'} again to regenerate (it is never stored).`);
+  }
 
   // open the request named in the URL (?case= / ?item=)
   const openItem = '{{ open_item|escapejs }}', openCase = '{{ open_case|escapejs }}';

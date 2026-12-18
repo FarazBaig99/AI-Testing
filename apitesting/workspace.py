@@ -22,7 +22,7 @@ from . import auth, autofill, jwtgen, learn, lov, rmq, runner, scripting
 from .parsers import is_empty_body
 from .models import (BODY_MODES, RAW_LANGUAGES, ApiCollection, ApiEntityPool, ApiGlobals, ApiLov, ApiLovDateFormat,
                      ApiLovUsedValue, ApiParamType, ApiTestCase, AuthProfile, ProjectVariables, CollectionFolder,
-                     CollectionRequest, Environment, RequestRun)
+                     CollectionRequest, Environment, RequestRun, SavedJwtConfig)
 
 RUN_HISTORY_KEEP = 20           # how many past runs to keep per saved request / synced API
 
@@ -857,6 +857,59 @@ def api_ws_jwt(request):
     full_header = {'alg': alg, 'typ': 'JWT', **{k: v for k, v in header.items() if v}}
     return JsonResponse({'ok': True, 'token': token, 'header': json.dumps(full_header, indent=2),
                         'payload': json.dumps(claims, indent=2)})
+
+
+def _jwt_config_json(c):
+    return {'id': c.pk, 'project': c.project_id, 'project_name': c.project.name, 'name': c.name,
+            'algorithm': c.algorithm, 'kid': c.kid, 'sub': c.sub, 'iss': c.iss, 'aud': c.aud,
+            'exp_minutes': c.exp_minutes, 'nbf_minutes': c.nbf_minutes, 'include_iat': c.include_iat,
+            'extra_claims': c.extra_claims, 'last_environment': c.last_environment_id,
+            'last_environment_name': c.last_environment.name if c.last_environment else '',
+            'last_scope': c.last_scope, 'updated_at': _when(c.updated_at)}
+
+
+@login_required
+def api_ws_jwt_saved(request):
+    """The "Saved JWT" tab: remembered Generate JWT recipes - everything except the secret/private key, which
+    (like the token itself) is never saved. GET lists configs for the projects in the current top-bar selection.
+    POST action=save upserts by (project, name) - the Generate JWT tool calls this right after "Save variable"
+    succeeds, so the recipe stays in sync with whatever was last generated and saved. POST action=delete removes
+    one (it only forgets the recipe; the variable value already saved elsewhere is untouched)."""
+    if request.method == 'GET':
+        selection = get_selection(request)
+        configs = SavedJwtConfig.objects.filter(project_id__in=selection).select_related('project', 'last_environment')
+        return JsonResponse({'configs': [_jwt_config_json(c) for c in configs]})
+    try:
+        data = json.loads(request.body or b'{}')
+    except ValueError:
+        return JsonResponse({'ok': False, 'error': 'Bad request data.'}, status=400)
+    if (data.get('action') or 'save') == 'delete':
+        SavedJwtConfig.objects.filter(pk=data.get('id') or 0).delete()
+        return JsonResponse({'ok': True})
+    project = Project.objects.filter(pk=data.get('project') or 0).first()
+    name = str(data.get('name') or '').strip()[:200]
+    if not project or not name:
+        return JsonResponse({'ok': False, 'error': 'A project and variable name are required.'})
+    alg = str(data.get('alg') or '')
+    if alg not in jwtgen.ALGS:
+        return JsonResponse({'ok': False, 'error': 'Choose an algorithm.'})
+    extra = str(data.get('claims') or '').strip() or '{}'
+    try:
+        if not isinstance(json.loads(extra), dict):
+            raise ValueError
+    except ValueError:
+        return JsonResponse({'ok': False, 'error': 'Extra claims must be a JSON object.'})
+    env = Environment.objects.filter(pk=data.get('environment') or 0).first()
+    config, _created = SavedJwtConfig.objects.update_or_create(project=project, name=name, defaults={
+        'algorithm': alg, 'kid': str(data.get('kid') or '').strip()[:200],
+        'sub': str(data.get('sub') or '').strip()[:500], 'iss': str(data.get('iss') or '').strip()[:500],
+        'aud': str(data.get('aud') or '').strip()[:500],
+        'exp_minutes': str(data.get('exp_minutes') or '60').strip()[:20],
+        'nbf_minutes': str(data.get('nbf_minutes') or '').strip()[:20],
+        'include_iat': bool(data.get('iat')), 'extra_claims': extra,
+        'last_environment': env, 'last_scope': str(data.get('scope') or '').strip()[:20],
+    })
+    return JsonResponse({'ok': True, 'config': _jwt_config_json(config)})
 
 
 @login_required

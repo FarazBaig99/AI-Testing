@@ -479,6 +479,35 @@ class AuthProfile(models.Model):
         return self.kind == 'keycloak' and bool(self.username and self.password)
 
 
+class SavedJwtConfig(models.Model):
+    """A remembered Generate JWT "recipe" - algorithm, claims and where it was last saved as a variable - so a
+    JWT that already works for a service can be reopened, tweaked and regenerated without retyping the claims
+    every time. The secret / private key is never part of this: like the token itself, it is only ever used to
+    sign and is never saved (see jwtgen.encode). Kept in sync by the Generate JWT tool's "Save variable" button,
+    named after the variable it was saved as."""
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name='jwt_configs')
+    name = models.CharField(max_length=200)
+    algorithm = models.CharField(max_length=20, default='HS256')
+    kid = models.CharField(max_length=200, blank=True)
+    sub = models.CharField(max_length=500, blank=True)
+    iss = models.CharField(max_length=500, blank=True)
+    aud = models.CharField(max_length=500, blank=True)
+    exp_minutes = models.CharField(max_length=20, default='60')
+    nbf_minutes = models.CharField(max_length=20, blank=True)
+    include_iat = models.BooleanField(default=True)
+    extra_claims = models.TextField(blank=True, default='{}')
+    last_environment = models.ForeignKey(Environment, null=True, blank=True, on_delete=models.SET_NULL)
+    last_scope = models.CharField(max_length=20, blank=True)   # 'environment' / 'project' / 'globals'
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-updated_at']
+        constraints = [models.UniqueConstraint(fields=['project', 'name'], name='apitesting_savedjwtconfig_project_name')]
+
+    def __str__(self):
+        return f'{self.project} · {self.name}'
+
+
 class ProjectVariables(models.Model):
     """Project-level variables: {{name}} works in every environment of the project (between environment and globals)."""
     project = models.OneToOneField(Project, on_delete=models.CASCADE, related_name='api_variables')

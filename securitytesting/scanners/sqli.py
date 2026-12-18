@@ -150,7 +150,7 @@ def scan(start_url, username='', password='', login_url='', max_pages=40, verify
         techniques = ', '.join(row['techniques'])
         rep.failed(f'SQL injection: {path} ({param})', Issue(
             title=f'SQL injection in parameter "{param}" of {path}', severity='Critical', area='web', asset=f'{path}?{param}', cwe='CWE-89',
-            owasp='A03 Injection', module='SQL injection tester',
+            owasp='A05:2025 Injection', module='SQL injection tester',
             description=f'Parameter "{param}" of {path} shows {techniques} evidence of SQL injection. '
                         'This is an automated indication from response differences and timing; confirm manually before treating it as certain, '
                         'especially a lone boolean-based result.',

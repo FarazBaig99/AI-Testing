@@ -57,7 +57,7 @@ def _tls(host, port, rep, asset):
             cert, version = s.getpeercert(), s.version()
     except ssl.SSLCertVerificationError as e:
         rep.failed('TLS certificate trusted', Issue(
-            title='TLS certificate is not trusted', severity='Medium', area='web', asset=asset, owasp='A02 Cryptographic Failures', cwe='CWE-295',
+            title='TLS certificate is not trusted', severity='Medium', area='web', asset=asset, owasp='A04:2025 Cryptographic Failures', cwe='CWE-295',
             description=f'The certificate could not be verified: {e.verify_message}.', module='TLS',
             impact='Browsers show a warning and users can be tricked into accepting a forged certificate.',
             remediation='Install a certificate from a trusted authority (or add the internal CA to the clients), valid for this host name.',
@@ -106,13 +106,13 @@ def _headers(r, https, rep, asset):
         if ok:
             rep.passed(name)
         else:
-            rep.failed(name, Issue(title=title, severity=sev, area='web', asset=asset, cwe=cwe, owasp='A05 Security Misconfiguration', description=why,
+            rep.failed(name, Issue(title=title, severity=sev, area='web', asset=asset, cwe=cwe, owasp='A02:2025 Security Misconfiguration', description=why,
                                    impact=why, remediation=fix, module='Security headers', evidence='Header not present in the response'), 'missing')
     leaks = [f'{k}: {v}' for k, v in r.get('headers', []) if k.lower() in ('x-powered-by', 'x-aspnet-version', 'x-aspnetmvc-version')
              or (k.lower() == 'server' and re.search(r'\d+\.\d+', v))]
     if leaks:
         rep.failed('Server version not disclosed', Issue(title='Server technology and version disclosed in headers', severity='Low', area='web', asset=asset, cwe='CWE-200',
-                   owasp='A05 Security Misconfiguration', description='The response headers name the software and its version.', module='Information disclosure',
+                   owasp='A02:2025 Security Misconfiguration', description='The response headers name the software and its version.', module='Information disclosure',
                    impact='Attackers can look up known flaws of exactly that version.', remediation='Remove or generalise the Server and X-Powered-By headers.',
                    evidence='\n'.join(leaks)), '; '.join(leaks))
     else:
@@ -141,7 +141,7 @@ def _cookies(r, https, rep, asset):
         rows = [p for p in problems if p[1] == flag]
         sev = 'Medium' if any(p[2] == 'Medium' for p in rows) else 'Low'
         rep.failed(f'Cookie {flag} flag', Issue(
-            title=f'Cookie without the {flag} flag', severity=sev, area='web', asset=asset, cwe=rows[0][3], owasp='A05 Security Misconfiguration', module='Cookies',
+            title=f'Cookie without the {flag} flag', severity=sev, area='web', asset=asset, cwe=rows[0][3], owasp='A02:2025 Security Misconfiguration', module='Cookies',
             description=f'These cookies are set without {flag}: ' + ', '.join(p[0] for p in rows) + '.',
             impact={'HttpOnly': 'A script injected into the page can steal the cookie.', 'Secure': 'The cookie can be sent over plain HTTP and be intercepted.',
                     'SameSite': 'The cookie is sent on requests started by other sites (cross-site request forgery).'}[flag],
@@ -159,13 +159,13 @@ def _forms(pages, rep, asset):
                 no_csrf.append(url)
     if http_pw:
         rep.failed('Password form over HTTPS', Issue(title='Password form served over plain HTTP', severity='High', area='web', asset=asset, cwe='CWE-319',
-                   owasp='A02 Cryptographic Failures', description='A page with a password box is delivered without TLS.', module='Forms',
+                   owasp='A04:2025 Cryptographic Failures', description='A page with a password box is delivered without TLS.', module='Forms',
                    impact='Passwords can be read by anyone on the network path.', remediation='Serve the whole site over HTTPS.', evidence='\n'.join(sorted(set(http_pw)))), 'password form on http')
     else:
         rep.passed('Password form over HTTPS')
     if no_csrf:
         rep.failed('Forms carry an anti-CSRF token', Issue(title='POST form without an anti-CSRF token (possible CSRF)', severity='Medium', area='web', asset=asset, cwe='CWE-352',
-                   owasp='A01 Broken Access Control', description='These forms post data but have no hidden token field. This is a passive indication: the application may protect '
+                   owasp='A01:2025 Broken Access Control', description='These forms post data but have no hidden token field. This is a passive indication: the application may protect '
                    'itself in another way (for example SameSite cookies or a header), so confirm it manually.', module='Forms',
                    impact='Another site could make a logged-in user submit this form without knowing.', remediation='Add a per-session anti-CSRF token to every state-changing form.',
                    evidence='\n'.join(sorted(set(no_csrf))[:20])), f'{len(set(no_csrf))} page(s)')
@@ -196,7 +196,7 @@ def _exposure(client, base, rep, asset):
         r = client.fetch(base + path)
         if r['status'] == 200 and r['body'] and check(r['body'], r['ctype']):
             hits += 1
-            rep.failed(f'Exposed: {path}', Issue(title=title, severity=sev, area='web', asset=asset + path, cwe='CWE-538', owasp='A05 Security Misconfiguration',
+            rep.failed(f'Exposed: {path}', Issue(title=title, severity=sev, area='web', asset=asset + path, cwe='CWE-538', owasp='A02:2025 Security Misconfiguration',
                        description=f'{base + path} returned content that matches a {title.lower()}.', impact=why, module='Exposed files',
                        remediation='Remove the file from the web root or block access to it in the web server.', evidence=f'GET {path} -> 200, content signature matched'), 'found')
     rep.passed('Sensitive files (git, .env, phpinfo, actuator ...)', f'{len(SENSITIVE) - hits} of {len(SENSITIVE)} not exposed') if not hits else None
@@ -209,7 +209,7 @@ def _exposure(client, base, rep, asset):
             if r['status'] == 200 and 'html' not in r['ctype']:
                 found.append(path)
         if found:
-            rep.failed('Backup files', Issue(title='Backup or database dump downloadable', severity='High', area='web', asset=asset, cwe='CWE-530', owasp='A05 Security Misconfiguration',
+            rep.failed('Backup files', Issue(title='Backup or database dump downloadable', severity='High', area='web', asset=asset, cwe='CWE-530', owasp='A02:2025 Security Misconfiguration',
                        description='These files answer 200 with a non-page content type: ' + ', '.join(found) + '.', module='Exposed files',
                        impact='A backup holds source code or data and can be downloaded by anyone.', remediation='Remove backups from the web root.', evidence='\n'.join(f'HEAD {p} -> 200' for p in found)), ', '.join(found))
         else:
@@ -220,7 +220,7 @@ def _exposure(client, base, rep, asset):
         if r['status'] == 200 and re.search(r'<title>\s*Index of /', r['body'], re.I):
             listing.append(d)
     if listing:
-        rep.failed('Directory listing', Issue(title='Directory listing enabled', severity='Medium', area='web', asset=asset, cwe='CWE-548', owasp='A05 Security Misconfiguration',
+        rep.failed('Directory listing', Issue(title='Directory listing enabled', severity='Medium', area='web', asset=asset, cwe='CWE-548', owasp='A02:2025 Security Misconfiguration',
                    description='The server lists the files of: ' + ', '.join(listing) + '.', module='Exposed files', impact='Anyone can browse and download every file in these folders.',
                    remediation='Turn off directory indexing in the web server.', evidence='\n'.join(listing)), ', '.join(listing))
     else:
@@ -233,7 +233,7 @@ def _errors(client, base, rep, asset):
     hit = next((x for x in (r, r2) if TRACE_RE.search(x['body'] or '')), None)
     if hit:
         m = TRACE_RE.search(hit['body'])
-        rep.failed('Error pages hide internals', Issue(title='Error page shows debug information', severity='Medium', area='web', asset=asset, cwe='CWE-209', owasp='A05 Security Misconfiguration',
+        rep.failed('Error pages hide internals', Issue(title='Error page shows debug information', severity='Medium', area='web', asset=asset, cwe='CWE-209', owasp='A02:2025 Security Misconfiguration',
                    description='An error response contains a stack trace or the framework debug page.', module='Error handling',
                    impact='Reveals code, paths and versions, and a debug mode often allows more.', remediation='Turn debug mode off and show a generic error page.',
                    evidence=hit['body'][max(0, m.start() - 60):m.end() + 120]), 'debug output seen')
@@ -253,7 +253,7 @@ def _methods_cors(client, url, rep, asset):
     r = client.fetch(url, headers={'Origin': evil}, want_body=False)
     acao, acac = ' '.join(_hdr(r, 'access-control-allow-origin')), ' '.join(_hdr(r, 'access-control-allow-credentials')).lower()
     if acao == evil and acac == 'true':
-        rep.failed('CORS policy', Issue(title='CORS allows any origin with credentials', severity='High', area='web', asset=asset, cwe='CWE-942', owasp='A05 Security Misconfiguration',
+        rep.failed('CORS policy', Issue(title='CORS allows any origin with credentials', severity='High', area='web', asset=asset, cwe='CWE-942', owasp='A02:2025 Security Misconfiguration',
                    description='The server reflects a foreign Origin and allows credentials.', module='CORS', impact='Any website can read the logged-in user\'s data from this site.',
                    remediation='Allow only a fixed list of trusted origins.', evidence=f'Origin: {evil} -> Access-Control-Allow-Origin: {acao}, Allow-Credentials: true'), 'reflected + credentials')
     elif acao in ('*', evil):
@@ -290,13 +290,13 @@ def _active(client, urls, rep, asset):
                 if r['status'] in (301, 302, 303, 307, 308) and urllib.parse.urlsplit(' '.join(_hdr(r, 'location'))).hostname == 'evil.example':
                     redirects.append(f'{parts.path} parameter "{k}" redirects to a foreign site')
     for name, rows, issue in [
-        ('Reflected input is escaped', xss, Issue(title='Possible reflected cross-site scripting', severity='High', area='web', asset=asset, cwe='CWE-79', owasp='A03 Injection',
+        ('Reflected input is escaped', xss, Issue(title='Possible reflected cross-site scripting', severity='High', area='web', asset=asset, cwe='CWE-79', owasp='A05:2025 Injection',
          description='A harmless marker tag put in a parameter was returned unescaped in the page. This is a strong indication; confirm it manually.', module='Active checks',
          impact='An attacker can run a script in the victim\'s browser through a crafted link.', remediation='Encode output for the HTML context and validate input.', evidence='')),
-        ('Database errors not shown', sqli, Issue(title='Possible SQL injection (database error shown)', severity='High', area='web', asset=asset, cwe='CWE-89', owasp='A03 Injection',
+        ('Database errors not shown', sqli, Issue(title='Possible SQL injection (database error shown)', severity='High', area='web', asset=asset, cwe='CWE-89', owasp='A05:2025 Injection',
          description='A single quote in a parameter made the page show a database error. This is a strong indication; confirm it manually.', module='Active checks',
          impact='An attacker may read or change database data.', remediation='Use parameterised queries and never show database errors.', evidence='')),
-        ('No open redirect', redirects, Issue(title='Open redirect', severity='Medium', area='web', asset=asset, cwe='CWE-601', owasp='A01 Broken Access Control',
+        ('No open redirect', redirects, Issue(title='Open redirect', severity='Medium', area='web', asset=asset, cwe='CWE-601', owasp='A01:2025 Broken Access Control',
          description='The site redirects the user to an address taken from a parameter.', module='Active checks', impact='Used in phishing: a trusted link sends users to a hostile site.',
          remediation='Allow redirects only to relative paths or a fixed list.', evidence='')),
     ]:
@@ -336,7 +336,7 @@ def scan(url, username='', password='', login_url='', active=False, max_pages=15
             rep.failed('HTTP redirects to HTTPS', Issue(title='Plain HTTP is served without redirecting to HTTPS', severity='Low', area='web', asset=asset, cwe='CWE-319', module='Transport',
                        description='http:// answers with the page itself instead of redirecting to https://.', remediation='Redirect all HTTP traffic to HTTPS.', evidence=f"http://{u.hostname}/ -> {plain['status']}"), 'no redirect')
     else:
-        rep.failed('Site uses HTTPS', Issue(title='Site is served over plain HTTP (no TLS)', severity='Medium', area='web', asset=asset, cwe='CWE-319', owasp='A02 Cryptographic Failures',
+        rep.failed('Site uses HTTPS', Issue(title='Site is served over plain HTTP (no TLS)', severity='Medium', area='web', asset=asset, cwe='CWE-319', owasp='A04:2025 Cryptographic Failures',
                    module='Transport', description='The address starts with http://, so everything (including logins) travels unencrypted.',
                    impact='Anyone on the network path can read and change the traffic.', remediation='Enable HTTPS with a valid certificate.', evidence=url), 'http')
     _headers(first, https, rep, asset)

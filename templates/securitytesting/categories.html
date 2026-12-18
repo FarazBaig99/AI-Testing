@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Security - Categories{% endblock %}
+{% block content %}
+{% include "portfolio/_theme.html" %}
+<style>
+  .cat{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:14px;height:100%;display:flex;flex-direction:column}
+  .cat .id{display:inline-block;background:#1e293b;color:#fff;font-weight:700;font-size:.72rem;border-radius:6px;padding:2px 8px;margin-bottom:6px}
+  .cat .name{font-weight:700;font-size:.92rem;margin-bottom:6px}
+  .cat .note{font-size:.78rem;color:#64748b;flex:1}
+  .lv{display:inline-block;padding:1px 10px;border-radius:10px;font-size:.72rem;font-weight:700;color:#fff;background:#94a3b8}
+  .lv.Critical{background:#991b1b}.lv.High{background:#dc2626}.lv.Medium{background:#d97706}.lv.Low{background:#16a34a}.lv.Info{background:#64748b}
+</style>
+<div class="pf">
+  {% include "securitytesting/_head.html" with subtitle="OWASP Top 10:2025 - pick a category to see what has been found, then run the scanners or Repeater to test it." %}
+  {% if not project %}
+    <div class="panel text-center text-muted py-5">Create a project first.</div>
+  {% else %}
+  {% include "securitytesting/_nav.html" %}
+  <div class="row g-3 mb-3">
+    {% for c in cards %}
+    <div class="col-md-6 col-lg-4" id="cat-{{ forloop.counter }}">
+      <a class="text-decoration-none text-reset" href="{% url 'sec_findings' %}?project={{ project.pk }}&owasp={{ c.full|urlencode }}">
+        <div class="cat">
+          <span class="id">{{ c.id }}</span>
+          <div class="name">{{ c.name }}</div>
+          <div class="note">{{ c.note }}</div>
+          <div class="mt-2">
+            {% if c.level %}<span class="lv {{ c.level }}">{{ c.level }}</span>{% else %}<span class="lv">Not assessed</span>{% endif %}
+            <span class="small text-muted ms-1">{{ c.open }} open</span>
+          </div>
+        </div>
+      </a>
+    </div>
+    {% endfor %}
+  </div>
+  {% if uncategorized %}<div class="small text-muted">{{ uncategorized }} open finding(s) have no OWASP category yet - edit them in <a href="{% url 'sec_findings' %}?project={{ project.pk }}">Vulnerability Management</a>.</div>{% endif %}
+  <div class="small text-muted mt-2">Pick a category to drill into its findings. To add new findings, run a <a href="{% url 'sec_scanners' %}?project={{ project.pk }}">scanner</a> or record one by hand.</div>
+  {% endif %}
+</div>
+{% include "_guide.html" %}
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  Guide.start([
+    {selector: '#cat-1', title: 'OWASP Top 10:2025 categories', text: 'Each card is one official category. The badge shows the worst risk level among its open findings, or "Not assessed" if nothing has been recorded there yet.'},
+    {selector: '.cat', title: 'Pick a category', text: 'Click any card to open Vulnerability Management already filtered to that category.'},
+    {selector: '#guideBtn', title: 'Come back any time', text: 'This button replays this walkthrough whenever you need it - it never disappears.'}
+  ], 'security.categories');
+});
+</script>
+{% endblock %}

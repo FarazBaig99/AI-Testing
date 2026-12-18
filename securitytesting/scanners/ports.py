@@ -92,7 +92,7 @@ def scan(host, ports=None, timeout=1.0, workers=60, should_stop=lambda: False):
         if sev:
             rep.failed(label, Issue(
                 title=f'{name} service reachable on port {port}', severity=sev, area='infrastructure', asset=f'{host}:{port}',
-                description=f'Port {port}/tcp ({name}) accepted a connection. {why}', owasp='A05 Security Misconfiguration',
+                description=f'Port {port}/tcp ({name}) accepted a connection. {why}', owasp='A02:2025 Security Misconfiguration',
                 impact='The service can be attacked directly from any place that can reach this address.',
                 remediation='Close the port in the firewall or bind the service to an internal address. Keep it open only if it is needed, with strong authentication and encryption.',
                 evidence=f'{host}:{port} open. Banner: {banner or "(none)"}', module='Port scan'), 'open and should not be exposed')

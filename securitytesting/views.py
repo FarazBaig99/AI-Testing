@@ -20,9 +20,7 @@ from .models import SecConfig, SecEvidence, SecFinding, SecFindingHistory, SecRe
 
 CWE_RE = re.compile(r'^CWE-\d{1,5}$', re.I)
 CVE_RE = re.compile(r'^CVE-\d{4}-\d{4,7}$', re.I)
-OWASP = ['A01 Broken Access Control', 'A02 Cryptographic Failures', 'A03 Injection', 'A04 Insecure Design', 'A05 Security Misconfiguration',
-         'A06 Vulnerable and Outdated Components', 'A07 Identification and Authentication Failures', 'A08 Software and Data Integrity Failures',
-         'A09 Security Logging and Monitoring Failures', 'A10 Mishandling of Exceptional Conditions']
+OWASP = rules.OWASP_2025
 SOURCES = ['Manual', 'API Testing', 'Database Testing', 'Automation Testing', 'Performance Testing', 'Penetration test', 'Code review', 'External scanner', 'Built-in scanner']
 
 
@@ -123,6 +121,25 @@ def overview(request):
         'requirements': project.sec_requirements.count(), 'plans': project.sec_plans.count(), 'method': rules.METHOD_TEXT,
     })
     return render(request, 'securitytesting/overview.html', ctx)
+
+
+@login_required
+def category_overview(request):
+    """One card per OWASP Top 10:2025 category: how many open findings it has and the worst risk level among them -
+    the "select the OWASP category" step of testing, without needing a separate scan engine per category."""
+    ctx = _ctx(request, 'categories')
+    project = ctx['project']
+    if project is not None:
+        open_rows = [f for f in project.sec_findings.all() if f.is_open]
+        cards = []
+        for cat in OWASP:
+            rows = [f for f in open_rows if f.owasp == cat]
+            rated = [f for f in rows if f.risk is not None]
+            level = max((f.risk_level for f in rated), key=lambda lv: ['Low', 'Medium', 'High', 'Critical'].index(lv)) if rated else None
+            cards.append({'id': cat.split(' ', 1)[0], 'name': cat.split(' ', 1)[1], 'full': cat, 'open': len(rows), 'level': level,
+                          'note': f'{len(rows)} open, {len(rated)} rated' if rows else 'No open finding in this category yet'})
+        ctx.update({'cards': cards, 'uncategorized': sum(1 for f in open_rows if not f.owasp)})
+    return render(request, 'securitytesting/categories.html', ctx)
 
 
 # ------------------------------------------------------------------ planning screens (one set of views for five entities)
@@ -248,7 +265,7 @@ def findings(request):
         qs = qs.filter(status__in=rules.OPEN)
     elif g.get('status') in rules.STATUSES:
         qs = qs.filter(status=g['status'])
-    for field in ('severity', 'area', 'environment'):
+    for field in ('severity', 'area', 'environment', 'owasp'):
         if g.get(field):
             qs = qs.filter(**{field: g[field]})
     if g.get('q'):
@@ -257,7 +274,7 @@ def findings(request):
     if g.get('overdue'):
         rows = [f for f in rows if f.overdue]
     ctx.update({'rows': rows, 'statuses': rules.STATUSES, 'severities': rules.SEVERITIES, 'areas': rules.AREAS, 'envs': rules.ENVIRONMENTS,
-                'f': g, 'form': _form_context(project)})
+                'owasp_list': OWASP, 'f': g, 'form': _form_context(project)})
     return render(request, 'securitytesting/findings.html', ctx)
 
 

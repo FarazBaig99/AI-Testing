@@ -11,7 +11,7 @@
   {% if not web_targets and not host_targets and not repo_targets %}
     <div class="alert alert-warning small">No authorized target yet. Add a target (web application, server or source folder) under <a href="{% url 'sec_entity' 'targets' %}?project={{ project.pk }}">Planning &gt; Scope &amp; Targets</a>, write its authorization record and authorize it.{% if unauthorized %} {{ unauthorized }} target(s) exist but are not authorized.{% endif %}</div>
   {% endif %}
-  <div class="row g-3 mb-3">
+  <div class="row g-3 mb-3" id="scanForms">
     <div class="col-lg-4"><form method="post" action="{% url 'sec_scan_start' %}" class="panel h-100" autocomplete="off">
       {% csrf_token %}<input type="hidden" name="project" value="{{ project.pk }}"><input type="hidden" name="kind" value="web">
       <div class="fw-semibold"><i class="bi bi-globe2"></i> Web security scan</div>
@@ -74,4 +74,14 @@
   </div>
   {% endif %}
 </div>
+{% include "_guide.html" %}
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  Guide.start([
+    {selector: '[href*="targets"]', title: 'Step 1: authorize a target', text: 'Every scan needs an authorized target first. Add one under Planning > Scope & Targets, write who allowed it, then authorize it.'},
+    {selector: '#scanForms', title: 'Step 2: pick a scanner', text: 'Choose web, port, source code or SQL injection - each only needs the authorized target and, for web-based ones, optional login details.'},
+    {selector: '[href*="sec_repeater"]', title: 'Manual testing', text: 'Prefer to try a payload yourself? Repeater lets you build one request by hand, send it, and read the full response.'}
+  ], 'security.scanners');
+});
+</script>
 {% endblock %}

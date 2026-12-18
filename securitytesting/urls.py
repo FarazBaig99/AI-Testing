@@ -4,6 +4,7 @@ from . import views
 
 urlpatterns = [
     path('', views.overview, name='sec_overview'),
+    path('categories/', views.category_overview, name='sec_categories'),
     path('findings/', views.findings, name='sec_findings'),
     path('findings/save/', views.finding_save, name='sec_finding_save'),
     path('findings/<int:pk>/', views.finding_detail, name='sec_finding'),

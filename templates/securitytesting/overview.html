@@ -28,14 +28,14 @@
     <b>Not available</b> or <b>Not assessed</b>, never a good score.</div>
   {% endif %}
 
-  <div class="row g-2 mb-3">
+  <div class="row g-2 mb-3" id="ovTiles">
     <div class="col-6 col-md-3 col-lg"><div class="tile"><small>Total findings</small><span class="v">{{ total }}</span><span class="s">all recorded</span></div></div>
     <div class="col-6 col-md-3 col-lg"><div class="tile"><small>Critical</small><span class="v">{{ sev.Critical }}</span></div></div>
     <div class="col-6 col-md-3 col-lg"><div class="tile"><small>High</small><span class="v">{{ sev.High }}</span></div></div>
     <div class="col-6 col-md-3 col-lg"><div class="tile"><small>Medium</small><span class="v">{{ sev.Medium }}</span></div></div>
     <div class="col-6 col-md-3 col-lg"><div class="tile"><small>Low</small><span class="v">{{ sev.Low }}</span></div></div>
   </div>
-  <div class="row g-2 mb-3">
+  <div class="row g-2 mb-3" id="ovLifecycle">
     <div class="col-6 col-md-3 col-lg"><div class="tile"><small>Open</small><span class="v">{{ open }}</span></div></div>
     <div class="col-6 col-md-3 col-lg"><div class="tile"><small>Fixed</small><span class="v">{{ fixed }}</span></div></div>
     <div class="col-6 col-md-3 col-lg"><div class="tile"><small>Accepted risks</small><span class="v">{{ accepted }}</span></div></div>
@@ -85,4 +85,14 @@
     Setup so far: {{ requirements }} requirement(s), {{ plans }} test plan(s), {{ authorized_targets }} of {{ targets }} target(s) authorized.</div>
   {% endif %}
 </div>
+{% include "_guide.html" %}
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  Guide.start([
+    {selector: '#ovTiles', title: 'Welcome to Security Testing', text: 'This dashboard never shows a made-up score: numbers you see are either counted from real findings or say "Not available".'},
+    {selector: '#ovLifecycle', title: 'Open vs resolved', text: 'Open = still needs work. Fixed/Accepted/False positive are set-aside states with their own history and reason.'},
+    {selector: '.lv', title: 'Risk level', text: 'Risk combines severity with exploitability, exposure and asset criticality (see Risk Settings). A finding that is not rated on all three stays "Not rated" rather than being guessed.'}
+  ], 'security.overview');
+});
+</script>
 {% endblock %}

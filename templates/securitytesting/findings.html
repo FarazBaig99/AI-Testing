@@ -20,6 +20,7 @@
     <select name="severity" class="form-select form-select-sm" style="width:120px"><option value="">Any severity</option>{% for s in severities %}<option {% if f.severity == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select>
     <select name="area" class="form-select form-select-sm" style="width:170px"><option value="">Any area</option>{% for k, n in areas %}<option value="{{ k }}" {% if f.area == k %}selected{% endif %}>{{ n }}</option>{% endfor %}</select>
     <select name="environment" class="form-select form-select-sm" style="width:130px"><option value="">Any environment</option>{% for e in envs %}<option {% if f.environment == e %}selected{% endif %}>{{ e }}</option>{% endfor %}</select>
+    <select name="owasp" class="form-select form-select-sm" id="owaspFilter" style="width:220px"><option value="">Any OWASP category</option>{% for o in owasp_list %}<option value="{{ o }}" {% if f.owasp == o %}selected{% endif %}>{{ o }}</option>{% endfor %}</select>
     <label class="small"><input type="checkbox" name="overdue" value="1" {% if f.overdue %}checked{% endif %}> overdue only</label>
     <button class="btn btn-sm btn-light border">Filter</button>
     <button type="button" class="btn btn-sm btn-pf ms-auto" data-bs-toggle="modal" data-bs-target="#newModal"><i class="bi bi-plus-lg"></i> Record a finding</button>
@@ -60,4 +61,14 @@
   </div>
   {% endif %}
 </div>
+{% include "_guide.html" %}
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  Guide.start([
+    {selector: '#owaspFilter', title: 'Filter by OWASP category', text: 'Came from the Categories page? This is set to that category already. You can change or clear any filter here.'},
+    {selector: '.rt', title: 'Every finding, one lifecycle', text: 'New -> Under Review -> Confirmed -> Assigned -> In Remediation -> Ready for Retest -> Fixed/Closed. Click a finding to move it, retest it and attach evidence.'},
+    {selector: '[data-bs-target="#newModal"]', title: 'Record a finding', text: 'Found something by hand (manual testing, a scanner you ran yourself, a code review)? Record it here with its severity and OWASP category.'}
+  ], 'security.findings');
+});
+</script>
 {% endblock %}

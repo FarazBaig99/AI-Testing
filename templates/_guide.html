@@ -1,0 +1,86 @@
+{% comment %}
+Reusable step-by-step "Guide" walkthrough: a floating button + spotlight overlay, Next/Back/Skip, like a game tutorial.
+Usage on a page: include this partial once, then define steps and call Guide.start(steps, 'a.unique.page.key') from a
+<script> block on that page, e.g. Guide.start([{selector: '#someElement', title: 'Title', text: '...'}, ...], 'security.overview').
+'seen' state is per browser (localStorage), per page key - Skip or Finish marks it seen so it will not auto-nag again,
+but the floating button always stays so the tour can be replayed on demand.
+{% endcomment %}
+<style>
+  .guide-btn{position:fixed;right:20px;bottom:20px;z-index:2000;width:48px;height:48px;border-radius:50%;background:#2563eb;color:#fff;
+    border:none;box-shadow:0 4px 14px rgba(0,0,0,.25);font-size:1.2rem;display:flex;align-items:center;justify-content:center;cursor:pointer}
+  .guide-btn:hover{background:#1d4ed8}
+  .guide-dim{position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:2001;display:none}
+  .guide-dim.on{display:block}
+  .guide-hole{position:absolute;border-radius:8px;box-shadow:0 0 0 4px #fff,0 0 0 2000px rgba(15,23,42,.55);transition:all .2s ease;pointer-events:none}
+  .guide-card{position:absolute;max-width:320px;background:#fff;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.3);padding:14px 16px;transition:all .2s ease}
+  .guide-card .t{font-weight:700;font-size:.95rem;margin-bottom:4px}
+  .guide-card .x{font-size:.85rem;color:#475569}
+  .guide-card .f{display:flex;align-items:center;justify-content:space-between;margin-top:10px}
+  .guide-card .n{font-size:.72rem;color:#94a3b8}
+  .guide-card button{font-size:.78rem}
+</style>
+<button type="button" class="guide-btn" id="guideBtn" title="Guide: step-by-step walkthrough of this page" hidden><i class="bi bi-question-lg"></i></button>
+<div class="guide-dim" id="guideDim">
+  <div class="guide-hole" id="guideHole"></div>
+  <div class="guide-card" id="guideCard">
+    <div class="t" id="guideTitle"></div>
+    <div class="x" id="guideText"></div>
+    <div class="f">
+      <span class="n" id="guideCount"></span>
+      <span>
+        <button type="button" class="btn btn-sm btn-light border" id="guideSkip">Skip tour</button>
+        <button type="button" class="btn btn-sm btn-light border" id="guideBack">Back</button>
+        <button type="button" class="btn btn-sm btn-primary" id="guideNext">Next</button>
+      </span>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  let steps = [], i = 0, key = '';
+  const dim = document.getElementById('guideDim'), hole = document.getElementById('guideHole'), card = document.getElementById('guideCard');
+  const btn = document.getElementById('guideBtn');
+
+  function seenKey(k) { return 'guide_seen_' + k; }
+  function place() {
+    const step = steps[i];
+    const el = step.selector ? document.querySelector(step.selector) : null;
+    const r = el ? el.getBoundingClientRect() : {top: window.innerHeight / 2 - 20, left: window.innerWidth / 2 - 20, width: 40, height: 40};
+    hole.style.top = (r.top - 6) + 'px'; hole.style.left = (r.left - 6) + 'px';
+    hole.style.width = (r.width + 12) + 'px'; hole.style.height = (r.height + 12) + 'px';
+    if (el) el.scrollIntoView({block: 'center', behavior: 'smooth'});
+    document.getElementById('guideTitle').textContent = step.title || '';
+    document.getElementById('guideText').textContent = step.text || '';
+    document.getElementById('guideCount').textContent = 'Step ' + (i + 1) + ' of ' + steps.length;
+    document.getElementById('guideBack').style.visibility = i === 0 ? 'hidden' : 'visible';
+    document.getElementById('guideNext').textContent = i === steps.length - 1 ? 'Finish' : 'Next';
+    let top = r.top + r.height + 16, left = Math.min(Math.max(r.left, 12), window.innerWidth - 332);
+    if (top + 140 > window.innerHeight) top = Math.max(12, r.top - 150);
+    card.style.top = top + 'px'; card.style.left = left + 'px';
+  }
+  function close(markSeen) {
+    dim.classList.remove('on');
+    if (markSeen) { try { localStorage.setItem(seenKey(key), '1'); } catch (e) {} }
+  }
+  document.getElementById('guideNext').addEventListener('click', function () {
+    if (i >= steps.length - 1) { close(true); return; }
+    i++; place();
+  });
+  document.getElementById('guideBack').addEventListener('click', function () { if (i > 0) { i--; place(); } });
+  document.getElementById('guideSkip').addEventListener('click', function () { close(true); });
+  btn.addEventListener('click', function () { i = 0; dim.classList.add('on'); place(); });
+  window.addEventListener('resize', function () { if (dim.classList.contains('on')) place(); });
+
+  window.Guide = {
+    start: function (theSteps, theKey) {
+      steps = (theSteps || []).filter(s => !s.selector || document.querySelector(s.selector));
+      if (!steps.length) return;
+      key = theKey || location.pathname;
+      btn.hidden = false;
+      let seen = false;
+      try { seen = localStorage.getItem(seenKey(key)) === '1'; } catch (e) {}
+      if (!seen) { i = 0; dim.classList.add('on'); place(); }
+    }
+  };
+})();
+</script>

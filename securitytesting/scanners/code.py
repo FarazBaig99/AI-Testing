@@ -137,7 +137,7 @@ def scan_secrets(root, rep, should_stop=lambda: False):
         rep.passed('Hard-coded secrets', f'{files} file(s) read, none found')
     for (name, sev), where in found.items():
         rep.failed(f'Secret: {name}', Issue(
-            title=f'Hard-coded secret: {name}', severity=sev, area='code', asset=root, cwe='CWE-798', owasp='A07 Identification and Authentication Failures', module='Secrets scan',
+            title=f'Hard-coded secret: {name}', severity=sev, area='code', asset=root, cwe='CWE-798', owasp='A07:2025 Authentication Failures', module='Secrets scan',
             description=f'{len(where)} place(s) in the code contain what looks like a {name.lower()}. The values are not copied here, only their location.',
             impact='Anyone who can read the code (or its history) can use the secret.',
             remediation='Rotate the secret now, remove it from the code and its history, and load it from the environment or a vault.', evidence='\n'.join(where[:25])), f'{len(where)} place(s)')
@@ -170,7 +170,7 @@ def scan_code(root, rep, should_stop=lambda: False):
         rep.passed('Insecure code patterns', 'none of the built-in rules matched')
     for (title, sev, cwe, advice), where in found.items():
         rep.failed(f'Code: {title}', Issue(
-            title=f'Insecure code: {title}', severity=sev, area='code', asset=root, cwe=cwe, owasp='A03 Injection' if cwe in ('CWE-89', 'CWE-78', 'CWE-95', 'CWE-79') else 'A05 Security Misconfiguration',
+            title=f'Insecure code: {title}', severity=sev, area='code', asset=root, cwe=cwe, owasp='A05:2025 Injection' if cwe in ('CWE-89', 'CWE-78', 'CWE-95', 'CWE-79') else 'A02:2025 Security Misconfiguration',
             description=f'{len(where)} place(s) match this rule. A pattern match is a hint, not proof: read each place and decide whether it is really reachable with untrusted input.',
             remediation=advice, module='Code scan', evidence='\n'.join(where[:25])), f'{len(where)} place(s)')
 
@@ -249,7 +249,7 @@ def scan_dependencies(root, rep, online=False, lookup=osv_lookup):
         sev = max((v['severity'] for v in vulns), key=order.index)
         fixed = sorted({f for v in vulns for f in v['fixed']})
         rep.failed(f'Dependency: {name} {ver}', Issue(
-            title=f'Vulnerable dependency: {name} {ver}', severity=sev, area='code', asset=f'{rel} ({eco})', owasp='A06 Vulnerable and Outdated Components', module='Dependency scan',
+            title=f'Vulnerable dependency: {name} {ver}', severity=sev, area='code', asset=f'{rel} ({eco})', owasp='A03:2025 Software Supply Chain Failures', module='Dependency scan',
             description=f'{name} {ver} has {len(vulns)} known vulnerability record(s) in OSV.dev: ' + '; '.join(f"{v['id']} {v['summary']}".strip() for v in vulns) + '.',
             impact='Known flaws of this exact version can be used against the application if the affected code is reachable.',
             remediation='Upgrade to a fixed version' + (f': {", ".join(fixed)}' if fixed else '.') + ' Check whether the vulnerable function is actually used.',

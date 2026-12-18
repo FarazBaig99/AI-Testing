@@ -37,7 +37,7 @@
     {% if f.reason %}<div class="small mt-2 text-muted"><b>Last decision ({{ f.decided_by|default:"-" }}):</b> {{ f.reason }}</div>{% endif %}
   </div>
 
-  <div class="row g-3 mb-3">
+  <div class="row g-3 mb-3" id="findMoveRow">
     <div class="col-lg-6"><div class="panel">
       <div class="fw-semibold small mb-2">Move this finding</div>
       {% if f.status == 'Ready for Retest' %}
@@ -65,7 +65,7 @@
     </div></div>
   </div>
 
-  <div class="panel mb-3"><div class="fw-semibold small mb-2">Evidence ({{ evidence|length }})</div>
+  <div class="panel mb-3" id="findEvidence"><div class="fw-semibold small mb-2">Evidence ({{ evidence|length }})</div>
     {% for e in evidence %}<div class="small mb-2"><b>{{ e.title }}</b> <span class="text-muted">{{ e.kind }} &middot; {{ e.added_by|default:"-" }} &middot; {{ e.created_at|date:"d M Y H:i" }}{% if e.redactions %} &middot; {{ e.redactions }} secret(s) removed{% endif %}</span>{% if e.content %}<pre class="ev">{{ e.content }}</pre>{% endif %}</div>
     {% empty %}<div class="small text-muted">No evidence yet.</div>{% endfor %}</div>
 
@@ -95,5 +95,14 @@
 <script>
   const mv = document.getElementById('mvStatus');
   if (mv) { const sync = () => document.getElementById('mvDup').style.display = mv.value === 'Duplicate' ? '' : 'none'; mv.addEventListener('change', sync); sync(); }
+</script>
+{% include "_guide.html" %}
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  Guide.start([
+    {selector: '#findMoveRow', title: 'Move it through its lifecycle', text: 'Only the next valid status is offered. Some moves (False Positive, Risk Accepted, Duplicate, Reopened) require a written justification - it is kept in the history below.'},
+    {selector: '#findEvidence', title: 'Evidence, safely', text: 'Paste a request/response, log lines or a code reference. Passwords, tokens, keys and cookies are stripped automatically before it is saved - evidence never keeps a real secret.'}
+  ], 'security.finding');
+});
 </script>
 {% endblock %}

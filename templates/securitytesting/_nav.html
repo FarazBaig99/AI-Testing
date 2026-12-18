@@ -1,5 +1,6 @@
 <ul class="nav nav-tabs mb-3">
   <li class="nav-item"><a class="nav-link {% if tab == 'overview' %}active{% endif %}" href="{% url 'sec_overview' %}?project={{ project.pk }}"><i class="bi bi-speedometer2"></i> Overview</a></li>
+  <li class="nav-item"><a class="nav-link {% if tab == 'categories' %}active{% endif %}" href="{% url 'sec_categories' %}?project={{ project.pk }}"><i class="bi bi-grid-3x3-gap"></i> Categories</a></li>
   <li class="nav-item"><a class="nav-link {% if tab == 'requirements' or tab == 'plans' or tab == 'targets' or tab == 'profiles' or tab == 'policies' %}active{% endif %}" href="{% url 'sec_entity' 'requirements' %}?project={{ project.pk }}"><i class="bi bi-clipboard-check"></i> Planning</a></li>
   <li class="nav-item"><a class="nav-link {% if tab == 'findings' %}active{% endif %}" href="{% url 'sec_findings' %}?project={{ project.pk }}"><i class="bi bi-bug"></i> Vulnerability Management</a></li>
   <li class="nav-item"><a class="nav-link {% if tab == 'scanners' %}active{% endif %}" href="{% url 'sec_scanners' %}?project={{ project.pk }}"><i class="bi bi-radar"></i> Scanners</a></li>

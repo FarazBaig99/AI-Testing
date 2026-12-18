@@ -5,6 +5,26 @@ Honest-data rule: a number that cannot be worked out from real inputs is None ("
 made-up "security score": the overview shows counts and the sum of risk points of the open findings instead."""
 import re
 
+OWASP_2025 = ['A01:2025 Broken Access Control', 'A02:2025 Security Misconfiguration', 'A03:2025 Software Supply Chain Failures',
+              'A04:2025 Cryptographic Failures', 'A05:2025 Injection', 'A06:2025 Insecure Design', 'A07:2025 Authentication Failures',
+              'A08:2025 Software or Data Integrity Failures', 'A09:2025 Security Logging and Alerting Failures',
+              'A10:2025 Mishandling of Exceptional Conditions']
+# What every OWASP string ever written into SecFinding.owasp or a scanner's Issue(owasp=...) (the 2021-named list this app used
+# before) becomes under the 2025 edition. Used once by migration 0006 to remap saved data, and as the single source every
+# scanner and view now imports from instead of repeating the 2021 strings.
+OWASP_2021_TO_2025 = {
+    'A01 Broken Access Control': 'A01:2025 Broken Access Control',
+    'A05 Security Misconfiguration': 'A02:2025 Security Misconfiguration',
+    'A06 Vulnerable and Outdated Components': 'A03:2025 Software Supply Chain Failures',
+    'A02 Cryptographic Failures': 'A04:2025 Cryptographic Failures',
+    'A03 Injection': 'A05:2025 Injection',
+    'A04 Insecure Design': 'A06:2025 Insecure Design',
+    'A07 Identification and Authentication Failures': 'A07:2025 Authentication Failures',
+    'A08 Software and Data Integrity Failures': 'A08:2025 Software or Data Integrity Failures',
+    'A09 Security Logging and Monitoring Failures': 'A09:2025 Security Logging and Alerting Failures',
+    'A10 Mishandling of Exceptional Conditions': 'A10:2025 Mishandling of Exceptional Conditions',
+}
+
 SEVERITIES = ['Critical', 'High', 'Medium', 'Low', 'Info']
 AREAS = [('web', 'Web application'), ('api', 'API'), ('database', 'Database'), ('infrastructure', 'Infrastructure'), ('code', 'Code & dependencies')]
 AREA_NAMES = dict(AREAS)
